@@ -33,6 +33,8 @@ DATA_TYPES = frozenset(
         "result",
         "drive",
         "bsdf",  # rtt_fusion.material.Bsdf (Raytatouille Fusion ADR 0011)
+        "nk",  # rtt_fusion.material.RefractiveIndex
+        "topography",  # rtt_fusion.material.Topography
     }
 )
 #: Transports of a light link: "auto" or one fixed representation.

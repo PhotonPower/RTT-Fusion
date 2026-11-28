@@ -515,6 +515,126 @@ def rayleigh_rice(
     )
 
 
+# --------------------------------------------------------------------- particles (M4a)
+
+
+@dataclass(frozen=True)
+class ParticleScatter:
+    """How one particle (orientation-averaged, unpolarised) scatters in its host, over the vacuum
+    wavelength (µm): cross sections (mm²) and the phase function p(μ) per steradian over the cosine
+    μ of the scattering angle (`mu`, increasing from −1 to 1), normalised to 2π ∫ p dμ = 1. `volume`
+    (mm³) turns a volume fraction into a number density; `n_host` is the index it was computed
+    in."""
+
+    wavelength: FloatArray
+    sigma_sca: FloatArray
+    sigma_abs: FloatArray
+    mu: FloatArray
+    phase: FloatArray
+    volume: float
+    n_host: FloatArray
+    provenance: dict[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        lam = _vector("wavelength", self.wavelength)
+        mu = _vector("mu", self.mu)
+        if not (math.isclose(mu[0], -1.0) and math.isclose(mu[-1], 1.0)):
+            raise ValueError("mu: from −1 to 1")
+        for name in ("sigma_sca", "sigma_abs", "n_host"):
+            a = np.asarray(getattr(self, name), dtype=float)
+            if a.shape != lam.shape or np.any(a < 0):
+                raise ValueError(f"{name}: one value ≥ 0 per wavelength")
+            object.__setattr__(self, name, a)
+        ph = np.asarray(self.phase, dtype=float)
+        if ph.shape != (lam.size, mu.size) or np.any(ph < 0):
+            raise ValueError("phase: (wavelengths, mu) values ≥ 0")
+        if not self.volume > 0:
+            raise ValueError("volume: > 0")
+        object.__setattr__(self, "wavelength", lam)
+        object.__setattr__(self, "mu", mu)
+        object.__setattr__(self, "phase", ph)
+
+    def asymmetry(self) -> FloatArray:
+        """g = ⟨cos θ⟩ per wavelength."""
+        return np.asarray(2 * math.pi * np.trapezoid(self.phase * self.mu, self.mu, axis=1))
+
+
+def mie_coefficients(m: complex, x: float) -> tuple[Any, Any, Any]:
+    """Mie coefficients a_n, b_n of a sphere (Bohren & Huffman 1983, ch. 4; e^(−iωt), m = n + ik
+    relative to the host): (n, a, b), up to x + 4 x^(1/3) + 2 terms. Riccati–Bessel functions by
+    upward recurrence for ψ(x), ξ(x) and the logarithmic derivative D_n(mx) by downward
+    recurrence."""
+    nmax = int(x + 4 * x ** (1 / 3) + 2)
+    mx = m * x
+    nmx = int(max(nmax, abs(mx)) + 16)
+    d = np.zeros(nmx + 1, dtype=complex)  # D_n(mx) downward
+    for k in range(nmx, 0, -1):
+        d[k - 1] = k / mx - 1 / (d[k] + k / mx)
+    n = np.arange(1, nmax + 1)
+    psi = np.zeros(nmax + 1)
+    chi = np.zeros(nmax + 1)
+    psi[0], chi[0] = math.sin(x), math.cos(x)
+    psi_m1, chi_m1 = math.cos(x), -math.sin(x)
+    a = np.zeros(nmax, dtype=complex)
+    b = np.zeros(nmax, dtype=complex)
+    for k in range(1, nmax + 1):
+        prev2_psi = psi_m1 if k == 1 else psi[k - 2]
+        prev2_chi = chi_m1 if k == 1 else chi[k - 2]
+        psi[k] = (2 * k - 1) / x * psi[k - 1] - prev2_psi
+        chi[k] = (2 * k - 1) / x * chi[k - 1] - prev2_chi
+        xi, xi1 = psi[k] - 1j * chi[k], psi[k - 1] - 1j * chi[k - 1]
+        da = d[k] / m + k / x
+        db = d[k] * m + k / x
+        a[k - 1] = (da * psi[k] - psi[k - 1]) / (da * xi - xi1)
+        b[k - 1] = (db * psi[k] - psi[k - 1]) / (db * xi - xi1)
+    return n, a, b
+
+
+def mie_particle(
+    particle: RefractiveIndex,
+    n_host: float,
+    radius: float,
+    wavelength: Any,
+    n_mu: int = 721,
+) -> ParticleScatter:
+    """A sphere of `radius` (mm) in a host of real index n_host by the Mie series."""
+    lam = _vector("wavelength", wavelength)
+    mu = np.linspace(-1.0, 1.0, n_mu)
+    sca, ab, phase = [], [], []
+    for w in lam:
+        k = 2 * math.pi * n_host / (w * 1e-3)  # 1/mm in the host
+        n, a, b = mie_coefficients(complex(particle.at(w)) / n_host, k * radius)
+        c_sca = 2 * math.pi / k**2 * float(np.sum((2 * n + 1) * (np.abs(a) ** 2 + np.abs(b) ** 2)))
+        c_ext = 2 * math.pi / k**2 * float(np.sum((2 * n + 1) * np.real(a + b)))
+        pi_ = np.zeros((n.size, mu.size))
+        tau = np.zeros_like(pi_)
+        pi_[0], tau[0] = 1.0, mu
+        if n.size > 1:
+            pi_[1] = 3 * mu
+            tau[1] = 2 * mu * pi_[1] - 3 * pi_[0]
+        for j in range(2, n.size):
+            nn = j + 1
+            pi_[j] = ((2 * nn - 1) * mu * pi_[j - 1] - nn * pi_[j - 2]) / (nn - 1)
+            tau[j] = nn * mu * pi_[j] - (nn + 1) * pi_[j - 1]
+        f = ((2 * n + 1) / (n * (n + 1)))[:, None]
+        s1 = np.sum(f * (a[:, None] * pi_ + b[:, None] * tau), axis=0)
+        s2 = np.sum(f * (a[:, None] * tau + b[:, None] * pi_), axis=0)
+        p = (np.abs(s1) ** 2 + np.abs(s2) ** 2) / (2 * k**2 * c_sca)
+        sca.append(c_sca)
+        ab.append(max(c_ext - c_sca, 0.0))
+        phase.append(p / (2 * math.pi * np.trapezoid(p, mu)))  # exact normalisation on the grid
+    return ParticleScatter(
+        lam,
+        np.array(sca),
+        np.array(ab),
+        mu,
+        np.array(phase),
+        4 / 3 * math.pi * radius**3,
+        np.full(lam.size, n_host),
+        provenance=_provenance("mie", radius_mm=radius, n_host=n_host),
+    )
+
+
 # ------------------------------------------------------------------------- grids and mixtures
 
 

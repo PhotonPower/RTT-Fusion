@@ -407,3 +407,16 @@ Der kohärente Anteil wird je Richtung erwartungstreu geschätzt, \|⟨F⟩\|² 
 Integrieren auf ≥ 0 begrenzt (sonst zählte das Rauschen eines kleinen Ensembles als kohärent). Die
 BRDF einer Klasse ist das cos-gewichtete Mittel über die Fernfeldrichtungen darin (unabhängig davon,
 wie viele Richtungen eine Klasse trifft), danach auf die gestreute Leistung der Läufe skaliert.
+
+### MT14–MT18: Lacke aus Partikeln in Bindemittel (R36e)
+
+| Fall | Größe | Sollwert | Ergebnis |
+| --- | --- | --- | --- |
+| MT14 | `mie_particle`: TiO₂-ähnlich (2,7 + 0,01i / 2,5) r = 120 nm in n = 1,5 bei 450/650 nm: σ_sca, σ_abs, Form der Phasenfunktion | `tests/mie_reference.py` (unabhängig) | 10⁻⁹ / 10⁻⁶ / 10⁻⁸ |
+| MT15 | CliffordBem-Kugel (gekrümmt, Stufe 3, 6 Orientierungen) gegen Mie | Mie | σ_sca 0,3 %, g 0,01, Phasenfunktion 5 %; σ_abs 10 % (Differenz σ_ext − σ_sca eines schwachen Absorbers) |
+| MT16 | klares Bindemittel n = 1,5 auf Lambert-Grund ρ = 0,6, θᵢ = 0° und 45° | kohärent: Fresnel; diffus: Saunderson T ρ (1 − rᵢ)/(1 − ρ rᵢ) | 10⁻¹² bzw. 1 % |
+| MT17 | Schicht τ = 1, Albedo 0,9, Henyey–Greenstein g = 0,6, n = 1,5, Grund ρ = 0,5: gestreute Leistung und ihre Verteilung auf drei Austrittsbänder zu 30° | Monte-Carlo-Photonenlauf im Test (2 · 10⁵ Photonen) | 2 % bzw. 5 % |
+| MT18 | verlustfreie Schicht auf weißem Grund | R + gestreut = 1 | 2 · 10⁻⁴ (24 Knoten) |
+
+Die Quadratur wird am kritischen Winkel geteilt: Mit einer einzigen Gauß-Regel über (0, 1) schwankte
+die Energiebilanz zwischen 0,989 und 1,055 (16–48 Knoten), geteilt liegt sie bei 0,9993–1,00001.

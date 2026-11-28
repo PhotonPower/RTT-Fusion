@@ -391,3 +391,19 @@ Toleranz (Vorgabe 1 %) von 1 abweicht; Transmission ohne Brechzahl dahinter wird
 Außerhalb von σ ≪ λ streut die Näherung mehr, als die glatte Fläche reflektiert: Der gestreute Anteil
 wird dann so verkleinert, dass die Bilanz stimmt, und der Faktor steht in der Herkunft
 (`scattered_scaled_by`).
+
+### MT11–MT13: SpeckleBem-Läufe für raue Flächen (R36d)
+
+Ohne SpeckleBem: Ergebnisordner mit bekannter Lösung und ein Ersatzpaket mit SpeckleBems API.
+
+| Fall | Größe | Sollwert | Ergebnis |
+| --- | --- | --- | --- |
+| MT11 | Job: ε in SpeckleBems Konvention, Einheiten, Netz λ/10, Anzahl der Fälle | ε = conj((n + ik)²), Im ε < 0; m; 1 × 40 × 2 × 2 Fälle | ✅ |
+| MT12 | 40 Realisierungen: kohärente Gauß-Keule (Reflexionsgrad 0,6) an der Spiegelrichtung plus Lambert-Anteil 0,3 mit Zufallsphase | kohärent 0,6, gestreut 0,3, BRDF flach 0,3/π, Bilanz 1 (Rest absorbiert) | < 3 %; Streuung der Klassen < 20 % |
+| MT12 | fehlende Läufe, Läufe eines anderen Jobs (Fingerabdruck), eine Realisierung | abgewiesen | ✅ |
+| MT13 | das geschriebene Laufskript mit dem Ersatzpaket: 16 Fälle, Wiederaufnahme, Import | gestreut 0,4 (Vorgabe des Ersatzes); zweiter Start rechnet nichts | 6 % (4 Realisierungen) |
+
+Der kohärente Anteil wird je Richtung erwartungstreu geschätzt, \|⟨F⟩\|² − s²/N, und erst nach dem
+Integrieren auf ≥ 0 begrenzt (sonst zählte das Rauschen eines kleinen Ensembles als kohärent). Die
+BRDF einer Klasse ist das cos-gewichtete Mittel über die Fernfeldrichtungen darin (unabhängig davon,
+wie viele Richtungen eine Klasse trifft), danach auf die gestreute Leistung der Läufe skaliert.

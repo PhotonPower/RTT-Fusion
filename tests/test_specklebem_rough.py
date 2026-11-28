@@ -20,6 +20,7 @@ import numpy as np
 import pytest
 
 from rtt_fusion import material as mt
+from rtt_fusion._types import FloatArray
 from rtt_fusion.adapters import specklebem_rough as sr
 
 SILVER = mt.RefractiveIndex(np.array([0.5]), np.array([0.13]), np.array([3.0]))
@@ -31,7 +32,7 @@ def job(seeds: int = 40, thetas: tuple[float, ...] = (0.0, 30.0)) -> sr.RoughJob
     return sr.RoughJob(SILVER, SURFACE, (0.5,), thetas, tuple(range(1, seeds + 1)), patch=8e-3)
 
 
-def grid(n_theta: int = 60, n_phi: int = 120) -> tuple[np.ndarray, np.ndarray]:
+def grid(n_theta: int = 60, n_phi: int = 120) -> tuple[FloatArray, FloatArray]:
     """SpeckleBem's reflection grid: Gauss–Legendre in θ from −z, φ from +x; weights in sr."""
     x, wx = np.polynomial.legendre.leggauss(n_theta)
     theta = (x + 1) * math.pi / 4

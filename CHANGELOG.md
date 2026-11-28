@@ -6,6 +6,11 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ### Neu
 
+- **Materialdaten für den Path Tracer** (`rtt_fusion.material`, Raytatouille Fusion ADR 0011,
+  Stufe M1): `Spectrum` (Werte über λ in µm) und `Bsdf` – isotrop und unpolarisiert, kohärenter
+  Anteil R/T, BRDF/BTDF als Mittelwerte über Klassen in (θₒ, Δφ), Absorption, Energiebilanz mit
+  `check` –, Dateien `.bsdf` (`save`/`load`, Zip der Port-Daten) und analytische Erzeuger
+  `lambert` und `ggx_conductor` (wie das Material „metal“ des Path Tracers). Testfälle MT1–MT3.
 - **Strahlwege durch den ganzen Workflow zum Zeichnen** (`graph.ray_paths`): `ray_paths(graph,
   registry, evaluators, shared)` rechnet die Detektoren knotenweise nur mit Strahlen (jede
   Verbindung auf R, keine Felder am Fokus) und schreibt dabei jede Raytatouille-Verfolgung mit

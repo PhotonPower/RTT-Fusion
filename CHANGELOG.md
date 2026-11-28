@@ -6,6 +6,13 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ### Neu
 
+- **SpeckleBem-Läufe für raue Flächen** (Raytatouille Fusion ADR 0011, Stufe M3b,
+  `adapters.specklebem_rough`): `RoughJob` und `write_job` schreiben die Fälle einer BSDF (λ, θᵢ,
+  Realisierungen, s und p) als `job.json` mit einem Laufskript über SpeckleBems Python-API für einen
+  Server (ε in SpeckleBems Konvention, ein Operator je Fläche, Wiederaufnahme, `STOP`);
+  `bsdf_from_runs` liest die zurückkopierten Ordner als `material.Bsdf` (kohärenter Anteil
+  erwartungstreu über die Realisierungen, inkohärenter als BRDF, s/p gemittelt, der Rest absorbiert).
+  Testfälle MT11–MT13.
 - **Raue Flächen, Näherung** (Raytatouille Fusion ADR 0011, Stufe M3a): `material.RefractiveIndex`
   (n + ik über λ, Fresnel), `material.Topography` (Gauß- oder Exponential-Statistik oder eine
   Höhenkarte; PSD, aus der Karte als Periodogramm mit Hann-Fenster, ringgemittelt),

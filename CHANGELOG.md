@@ -6,6 +6,10 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ### Neu
 
+- **BSDFs im Workflow** (Raytatouille Fusion ADR 0011, Stufe M2): Datentyp `bsdf` für Sockets
+  (`graph.model.DATA_TYPES`); `material.resample` rastert eine BSDF auf andere Gitter um (linear in
+  λ und θᵢ, Klassen energieerhaltend über ihre Überdeckung in (sin²θ, Δφ)), `material.mix` mischt
+  zwei BSDFs (die zweite auf das Gitter der ersten). Testfälle MT4–MT6.
 - **Materialdaten für den Path Tracer** (`rtt_fusion.material`, Raytatouille Fusion ADR 0011,
   Stufe M1): `Spectrum` (Werte über λ in µm) und `Bsdf` – isotrop und unpolarisiert, kohärenter
   Anteil R/T, BRDF/BTDF als Mittelwerte über Klassen in (θₒ, Δφ), Absorption, Energiebilanz mit

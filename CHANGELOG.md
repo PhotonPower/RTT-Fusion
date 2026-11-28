@@ -6,6 +6,12 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ### Neu
 
+- **Lacke aus Partikeln** (Raytatouille Fusion ADR 0011, Stufe M4a): `material.ParticleScatter`
+  (Querschnitte und Phasenfunktion, orientierungsgemittelt, unpolarisiert; Datentyp `particles`),
+  `material.mie_particle` (Mie-Reihe), `adapters.cliffordbem.particle_scatter` (CliffordBem über
+  Lebedev-Orientierungen und beide Polarisationen gemittelt, `particle_mesh`), `coating.coating`
+  (Adding–Doubling: Bindemittel mit Partikeln, glatte Deckfläche, Lambert-Untergrund → `Bsdf`).
+  Testfälle MT14–MT18.
 - **SpeckleBem-Läufe für raue Flächen** (Raytatouille Fusion ADR 0011, Stufe M3b,
   `adapters.specklebem_rough`): `RoughJob` und `write_job` schreiben die Fälle einer BSDF (λ, θᵢ,
   Realisierungen, s und p) als `job.json` mit einem Laufskript über SpeckleBems Python-API für einen

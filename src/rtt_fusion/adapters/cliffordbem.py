@@ -30,6 +30,7 @@ solver tolerance.
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -278,3 +279,127 @@ def apply_many(
 def estimate(handle: Handle) -> dict[str, float]:
     n = len(handle.structure.mesh.triangles)
     return {"seconds": 4e-3 * n * np.log(max(n, 2)), "memory_bytes": 2e4 * n * np.log(max(n, 2))}
+
+
+# ------------------------------------------------- particles in a coating (ADR 0011 of Raytatouille
+# Fusion, stage M4a): orientation-averaged cross sections and phase function
+
+
+def particle_mesh(shape: str, radius_um: float, level: int = 3, path: str = "") -> Any:
+    """A CliffordBem mesh in µm: "sphere" (curved elements, `level` of the icosphere) or "gmsh" (a
+    file at `path`, read with curved elements)."""
+    cb = _cb()
+    if shape == "sphere":
+        return cb.quadratic_icosphere(int(level), float(radius_um))
+    if shape == "gmsh":
+        return cb.read_gmsh_quadratic(path)
+    raise ValueError("shape: sphere or gmsh")
+
+
+def particle_scatter(
+    mesh: Any,
+    particle: Any,
+    n_host: float,
+    wavelengths_um: Any,
+    orientations: int = 26,
+    n_mu: int = 61,
+    n_phi: int = 12,
+    tol: float = 1e-6,
+) -> Any:
+    """`material.ParticleScatter` of a particle (CliffordBem mesh in µm, refractive index
+    `particle`: material.RefractiveIndex) in a host of real index n_host, averaged over the
+    orientations of a Lebedev rule (1, 6, 14 or 26 incidence directions, both polarisations):
+    σ_ext from the optical theorem (CliffordBem), dσ/dΩ = |E∞|² for unit amplitude (E∞ = vector
+    part / √ε), σ_sca = ∫ dσ/dΩ dΩ (Gauss–Legendre in cos θ around the incidence, uniform in φ),
+    σ_abs = σ_ext − σ_sca. Same time factor e^(−iωt) and n + ik as here.
+
+    Accuracy: σ_sca and the phase function follow the mesh closely (curved icosphere level 3:
+    0.1 %); σ_abs is a difference, so for a weak absorber its error is the mesh error times
+    σ_ext/σ_abs (level 3, σ_abs ≈ σ_ext / 50: about 7 %). A lossless particle (k = 0) gets
+    σ_abs = 0 exactly."""
+    from rtt_fusion import material as mt
+
+    cb = _cb()
+    curved = isinstance(mesh, cb.QuadraticMesh)
+    lam = np.asarray(wavelengths_um, dtype=float)
+    dirs, weights = (np.asarray(a) for a in cb.lebedev(int(orientations)))
+    x, wx = np.polynomial.legendre.leggauss(n_mu)
+    phi = 2 * np.pi * (np.arange(n_phi) + 0.5) / n_phi
+    outer = cb.Medium(eps=n_host**2)
+    sca, ab, phases = [], [], []
+    for w in lam:
+        omega = 2 * np.pi / w
+        eps_p = complex(particle.at(w)) ** 2
+        problem = (cb.CurvedScatteringProblem if curved else cb.ScatteringProblem)(
+            mesh, cb.Medium(eps=eps_p), omega, outer=outer
+        )
+        k = n_host * omega
+        intensity = np.zeros(n_mu)
+        ext = 0.0
+        for d, wq in zip(dirs, weights, strict=True):
+            d = d / np.linalg.norm(d)
+            helper = np.array([1.0, 0, 0]) if abs(d[0]) < 0.9 else np.array([0, 1.0, 0])
+            e1 = np.cross(d, helper)
+            e1 /= np.linalg.norm(e1)
+            e2 = np.cross(d, e1)
+            s = (
+                x[:, None, None] * d
+                + np.sqrt(1 - x**2)[:, None, None]
+                * (np.cos(phi)[None, :, None] * e1 + np.sin(phi)[None, :, None] * e2)
+            ).reshape(-1, 3)
+            for pol in (e1, e2):
+                p = pol.astype(complex)
+                res = problem.solve_plane_wave(d, p, cb.SolveOptions(tol=tol))
+                if curved:
+                    b = cb.plane_wave_trace_curved(mesh, outer, omega, d, p)
+                    h_scat = np.asarray(res.h) - np.asarray(b)
+                    far = np.array(
+                        [cb.far_field_curved(mesh, h_scat, k, si).vector_part() for si in s]
+                    ) / np.sqrt(n_host**2)
+                else:
+                    b = cb.plane_wave_trace(mesh, outer, omega, d, p)
+                    h_scat = np.asarray(res.h) - np.asarray(b)
+                    far = np.asarray(cb.far_field_E(mesh, h_scat, k, n_host**2, s))
+                dsdo = np.sum(np.abs(far) ** 2, axis=1).reshape(n_mu, n_phi).mean(axis=1)
+                intensity += 0.5 * wq * dsdo
+                ext += 0.5 * wq * float(res.sigma_ext)
+        sigma_sca = 2 * np.pi * float(wx @ intensity)  # µm²
+        mu = np.linspace(-1.0, 1.0, 181)
+        p_mu = np.interp(mu, x, intensity / sigma_sca)
+        p_mu /= 2 * np.pi * np.trapezoid(p_mu, mu)
+        sca.append(sigma_sca * 1e-6)  # mm²
+        # a lossless particle absorbs nothing: σ_ext − σ_sca would only carry the mesh error, which
+        # multiple scattering in a coating turns into a visible loss
+        lossless = complex(particle.at(w)).imag == 0
+        ab.append(0.0 if lossless else max(ext - sigma_sca, 0.0) * 1e-6)
+        phases.append(p_mu)
+
+    def attr(name: str) -> Any:
+        v = getattr(mesh, name)
+        return v() if callable(v) else v
+
+    volume = float(attr("volume") if curved else cb.signed_volume(mesh)) * 1e-9  # µm³ → mm³
+    return mt.ParticleScatter(
+        lam,
+        np.array(sca),
+        np.array(ab),
+        np.linspace(-1.0, 1.0, 181),
+        np.array(phases),
+        volume,
+        np.full(lam.size, n_host),
+        provenance={
+            "producer": "cliffordbem",
+            "rtt_fusion": __version__,
+            "adapter": ADAPTER_VERSION,
+            "parameters": json.dumps(
+                {
+                    "orientations": orientations,
+                    "n_mu": n_mu,
+                    "n_phi": n_phi,
+                    "curved": curved,
+                    "unknowns": int(attr("unknowns")) if curved else 0,
+                }
+            ),
+            "cliffordbem": str(getattr(cb, "__version__", "")),
+        },
+    )

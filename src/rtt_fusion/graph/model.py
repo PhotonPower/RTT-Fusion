@@ -35,6 +35,7 @@ DATA_TYPES = frozenset(
         "bsdf",  # rtt_fusion.material.Bsdf (Raytatouille Fusion ADR 0011)
         "nk",  # rtt_fusion.material.RefractiveIndex
         "topography",  # rtt_fusion.material.Topography
+        "particles",  # rtt_fusion.material.ParticleScatter
     }
 )
 #: Transports of a light link: "auto" or one fixed representation.

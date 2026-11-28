@@ -350,3 +350,19 @@ Gauß-Mode über die Wigner-Dichte der Mode (Entscheidungen D8, D10 in Scattucci
   Wellenfokus 2 µm – die Fensterverbreiterung dominiert. Die Übergabe gehört an
   oder hinter den Fokus, oder der Fokus in den wellenoptischen Bereich; das kleinste Verschmieren
   bei σ_opt = sqrt(z/(2nk₀)).
+
+## MT1–MT3: Materialdaten für den Path Tracer (R36)
+
+Raytatouille Fusion ADR 0011, Stufe M1: das BSDF-Format zwischen Streusimulation (SpeckleBem,
+hp-FEM) und Path Tracer. Gitter der Tests: θᵢ = 0°, 30°, 60°; θₒ in 45 Klassen zu 2°, Δφ in 36
+Klassen zu 5°; λ = 0,45 / 0,55 / 0,65 µm.
+
+| Fall | Größe | Sollwert | Ergebnis |
+| --- | --- | --- | --- |
+| MT1 | Σ ∫cos θ dω über alle Klassen | π (geschlossen) | relativ 10⁻¹⁴ |
+| MT1 | Lambert-Albedo 0,7 bei jedem θᵢ, Energiebilanz | 0,7 bzw. 1 | relativ 10⁻¹³ |
+| MT2 | Albedo des GGX-Leiters (F₀ = 0,9, Rauheit 0,5, α = 0,25) bei θᵢ = 0°, 30°, 60° | Quadratur über den Halbvektor (1 500 × 3 000 Punkte), unabhängig von den Klassen | Abweichung < 0,2 % |
+| MT3 | Datei `.bsdf` schreiben und lesen | bitgenau gleich | ✅ |
+
+Die Prüfung `Bsdf.check` weist Daten zurück, deren Bilanz R + T + gestreut + A um mehr als die
+Toleranz (Vorgabe 1 %) von 1 abweicht; Transmission ohne Brechzahl dahinter wird abgewiesen.

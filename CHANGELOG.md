@@ -6,6 +6,12 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ### Neu
 
+- **Raue Flächen, Näherung** (Raytatouille Fusion ADR 0011, Stufe M3a): `material.RefractiveIndex`
+  (n + ik über λ, Fresnel), `material.Topography` (Gauß- oder Exponential-Statistik oder eine
+  Höhenkarte; PSD, aus der Karte als Periodogramm mit Hann-Fenster, ringgemittelt),
+  `material.rayleigh_rice` (BSDF: Rayleigh–Rice-BRDF mit den vier Polarisationsfaktoren,
+  kohärenter Anteil mit Debye–Waller, Transmission in ein Dielektrikum oder Absorption);
+  Datentypen `nk` und `topography`. Testfälle MT7–MT10.
 - **BSDFs im Workflow** (Raytatouille Fusion ADR 0011, Stufe M2): Datentyp `bsdf` für Sockets
   (`graph.model.DATA_TYPES`); `material.resample` rastert eine BSDF auf andere Gitter um (linear in
   λ und θᵢ, Klassen energieerhaltend über ihre Überdeckung in (sin²θ, Δφ)), `material.mix` mischt

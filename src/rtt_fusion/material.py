@@ -310,6 +310,211 @@ def ggx_conductor(
     )
 
 
+# --------------------------------------------------------------------- rough surfaces (M3a)
+
+
+@dataclass(frozen=True)
+class RefractiveIndex:
+    """Complex refractive index n + i k over the vacuum wavelength (µm), linear between the
+    points, constant outside. k ≥ 0 absorbs (docs/konventionen.md: Im ε ≥ 0)."""
+
+    wavelength: FloatArray
+    n: FloatArray
+    k: FloatArray
+
+    def __post_init__(self) -> None:
+        w = _vector("wavelength", self.wavelength)
+        n = _vector("n", self.n, increasing=False)
+        k = _vector("k", self.k, increasing=False)
+        if w[0] <= 0 or n.shape != w.shape or k.shape != w.shape:
+            raise ValueError("RefractiveIndex: wavelengths above 0 and one n and k per wavelength")
+        if np.any(n <= 0) or np.any(k < 0):
+            raise ValueError("RefractiveIndex: n > 0 and k ≥ 0 are needed")
+        for name, v in (("wavelength", w), ("n", n), ("k", k)):
+            object.__setattr__(self, name, v)
+
+    def at(self, wavelength: Any) -> Any:
+        """n + i k at the wavelengths (µm)."""
+        lam = np.asarray(wavelength, dtype=float)
+        return np.interp(lam, self.wavelength, self.n) + 1j * np.interp(
+            lam, self.wavelength, self.k
+        )
+
+    def permittivity(self, wavelength: Any) -> Any:
+        return self.at(wavelength) ** 2
+
+    def reflectance(self, wavelength: Any, theta: float) -> FloatArray:
+        """Fresnel reflectance of the smooth interface from vacuum, unpolarised (Born/Wolf 1.5)."""
+        eps = self.permittivity(wavelength)
+        c = math.cos(theta)
+        root = np.sqrt(eps - math.sin(theta) ** 2 + 0j)
+        rs = (c - root) / (c + root)
+        rp = (eps * c - root) / (eps * c + root)
+        return np.asarray(0.5 * (np.abs(rs) ** 2 + np.abs(rp) ** 2))
+
+    def absorbing(self, wavelength: Any) -> bool:
+        """Whether light that enters is absorbed close to the surface (k > 1e-4)."""
+        return bool(
+            np.any(np.interp(np.asarray(wavelength, dtype=float), self.wavelength, self.k) > 1e-4)
+        )
+
+
+@dataclass(frozen=True)
+class Topography:
+    """A rough surface, isotropic: either statistics – `kind` "gaussian" or "exponential"
+    autocorrelation, `rms` height and `correlation` length (mm) – or a measured `heights` map (mm)
+    with the `pitch` of its points (mm). `psd` is the two-dimensional power spectral density over
+    the spatial frequency |f| (1/mm), normalised to ∫ S d²f = rms²."""
+
+    kind: str = "gaussian"
+    rms: float = 0.0
+    correlation: float = 0.0
+    heights: FloatArray | None = None
+    pitch: float = 0.0
+    # the radially averaged spectrum of a height map: frequencies and values (set from heights)
+    spectrum_f: FloatArray | None = None
+    spectrum_s: FloatArray | None = None
+
+    def __post_init__(self) -> None:
+        if self.heights is not None:
+            h = np.asarray(self.heights, dtype=float)
+            if h.ndim != 2 or min(h.shape) < 8 or not self.pitch > 0:
+                raise ValueError(
+                    "heights: a map of at least 8 × 8 points and a pitch > 0 are needed"
+                )
+            if self.spectrum_f is None or self.spectrum_s is None:
+                f, s = _radial_psd(h, float(self.pitch))
+                object.__setattr__(self, "spectrum_f", f)
+                object.__setattr__(self, "spectrum_s", s)
+            object.__setattr__(self, "heights", h)
+            object.__setattr__(self, "kind", "map")
+            object.__setattr__(self, "rms", float(np.std(h)))
+            return
+        if self.kind not in ("gaussian", "exponential"):
+            raise ValueError("kind: gaussian or exponential (or a height map)")
+        if not self.rms >= 0 or not self.correlation > 0:
+            raise ValueError("rms ≥ 0 and correlation > 0 are needed")
+
+    def psd(self, f: Any) -> FloatArray:
+        """S(|f|) in mm⁴ for |f| in 1/mm (Church, Jenkinson, Zavada 1979: Gaussian
+        π σ² ℓ² exp(−(π ℓ f)²), exponential 2π σ² ℓ² / (1 + (2π ℓ f)²)^(3/2))."""
+        f = np.abs(np.asarray(f, dtype=float))
+        if self.kind == "map":
+            assert self.spectrum_f is not None and self.spectrum_s is not None
+            return np.asarray(np.interp(f, self.spectrum_f, self.spectrum_s, right=0.0))
+        s2, ell = self.rms**2, self.correlation
+        if self.kind == "gaussian":
+            return np.asarray(math.pi * s2 * ell**2 * np.exp(-((math.pi * ell * f) ** 2)))
+        return np.asarray(2 * math.pi * s2 * ell**2 / (1 + (2 * math.pi * ell * f) ** 2) ** 1.5)
+
+
+def _radial_psd(h: FloatArray, pitch: float) -> tuple[FloatArray, FloatArray]:
+    """Periodogram of a height map with a Hann window, averaged over rings of |f|: S(f_k) =
+    |FFT(h w)|² Δ² / (N_x N_y ⟨w²⟩), so that Σ S Δf² is the mean square height."""
+    nx, ny = h.shape
+    w = np.outer(np.hanning(nx), np.hanning(ny))
+    spec = np.abs(np.fft.fft2((h - h.mean()) * w)) ** 2 * pitch**2 / (nx * ny * np.mean(w**2))
+    fx, fy = np.fft.fftfreq(nx, pitch), np.fft.fftfreq(ny, pitch)
+    radius = np.hypot(*np.meshgrid(fx, fy, indexing="ij"))
+    step = 1.0 / (max(nx, ny) * pitch)
+    ring = np.round(radius / step).astype(int)
+    counts = np.bincount(ring.ravel())
+    sums = np.bincount(ring.ravel(), weights=spec.ravel())
+    keep = counts > 0
+    f = np.arange(counts.size)[keep] * step
+    return np.asarray(f), np.asarray(sums[keep] / counts[keep])
+
+
+def rayleigh_rice_brdf(
+    nk: RefractiveIndex, topo: Topography, wavelength: float, theta_i: Any, theta_s: Any, dphi: Any
+) -> Any:
+    """Diffuse BRDF (1/sr, unpolarised) of a slightly rough surface by the Rayleigh–Rice
+    perturbation theory (Church, Jenkinson, Zavada 1979; Stover, Optical Scattering, ch. 5):
+    f = (16π²/λ⁴) cos θi cos θs Q S(f), Q the mean of the four polarisation factors Q_ss, Q_sp,
+    Q_ps, Q_pp over the incident polarisation, f the spatial frequency
+    ((sin θs cos Δφ − sin θi)/λ, sin θs sin Δφ / λ). Δφ = 0 on the side of the mirror direction.
+    Valid for σ ≪ λ; λ in µm."""
+    ti, ts, ph = (np.asarray(v, dtype=float) for v in (theta_i, theta_s, dphi))
+    lam = wavelength * 1e-3  # mm
+    eps = complex(nk.permittivity(wavelength))
+    si, ci, ss, cs = np.sin(ti), np.cos(ti), np.sin(ts), np.cos(ts)
+    ri, rs = np.sqrt(eps - si**2 + 0j), np.sqrt(eps - ss**2 + 0j)
+    a_i, a_s = ci + ri, cs + rs  # s denominators
+    b_i, b_s = eps * ci + ri, eps * cs + rs  # p denominators
+    cp, sp = np.cos(ph), np.sin(ph)
+    q_ss = np.abs((eps - 1) * cp / (a_i * a_s)) ** 2
+    q_sp = np.abs((eps - 1) * rs * sp / (a_i * b_s)) ** 2
+    q_ps = np.abs((eps - 1) * ri * sp / (b_i * a_s)) ** 2
+    q_pp = np.abs((eps - 1) * (ri * rs * cp - eps * si * ss) / (b_i * b_s)) ** 2
+    q = 0.5 * (q_ss + q_sp + q_ps + q_pp)
+    f = np.hypot(ss * cp - si, ss * sp) / lam
+    return 16 * math.pi**2 / lam**4 * ci * cs * q * topo.psd(f)
+
+
+def rayleigh_rice(
+    nk: RefractiveIndex,
+    topo: Topography,
+    wavelength: Any,
+    theta_in: Any,
+    theta_edges: Any,
+    phi_edges: Any,
+    sub: int = 4,
+) -> Bsdf:
+    """The BSDF of a slightly rough interface from vacuum: coherent reflection R_F exp(−(4πσ cos θi
+    / λ)²) (Debye–Waller), the Rayleigh–Rice BRDF averaged over each bin (sub × sub points uniform
+    in sin²θ and Δφ), and either coherent transmission 1 − R_F into the medium (n real enough) or
+    absorption (k > 1e-4). Where the approximation sends out more than the smooth surface reflects
+    (σ not ≪ λ), the scattered part is scaled down to keep the energy balance; the provenance
+    records the largest such factor."""
+    lam = _vector("wavelength", wavelength)
+    th = _vector("theta_in", theta_in)
+    te, pe = np.asarray(theta_edges, dtype=float), np.asarray(phi_edges, dtype=float)
+    s2 = np.sin(te) ** 2
+    frac = (np.arange(sub) + 0.5) / sub
+    u = (s2[:-1, None] + np.diff(s2)[:, None] * frac[None, :]).reshape(-1)
+    phi = (pe[:-1, None] + np.diff(pe)[:, None] * frac[None, :]).reshape(-1)
+    theta_s = np.arcsin(np.sqrt(u))
+    k, p = te.size - 1, pe.size - 1
+    brdf = np.zeros((th.size, lam.size, k, p))
+    refl = np.zeros((th.size, lam.size))
+    trans = np.zeros_like(refl)
+    absorbing = nk.absorbing(lam)
+    for li, w in enumerate(lam):
+        for j, t in enumerate(th):
+            f = rayleigh_rice_brdf(nk, topo, float(w), t, theta_s[:, None], phi[None, :])
+            brdf[j, li] = f.reshape(k, sub, p, sub).mean(axis=(1, 3))
+            r_f = float(nk.reflectance([w], float(t))[0])
+            refl[j, li] = r_f * math.exp(
+                -((4 * math.pi * topo.rms * math.cos(t) / (w * 1e-3)) ** 2)
+            )
+            trans[j, li] = 0.0 if absorbing else 1.0 - r_f
+    weights = bin_weights(te, pe)
+    scattered = np.einsum("jlkp,kp->jl", brdf, weights)
+    room = np.clip(1 - refl - trans, 0.0, None)
+    scale = np.where(scattered > room, room / np.where(scattered > 0, scattered, 1.0), 1.0)
+    brdf *= scale[:, :, None, None]
+    absorptance = np.clip(1 - refl - trans - scattered * scale, 0.0, None)
+    index = None if absorbing else Spectrum(lam, np.real(nk.at(lam)))
+    return Bsdf(
+        lam,
+        th,
+        te,
+        pe,
+        refl,
+        trans,
+        absorptance,
+        brdf=brdf,
+        index_behind=index,
+        provenance=_provenance(
+            "rayleigh_rice",
+            rms_mm=topo.rms,
+            topography=topo.kind,
+            correlation_mm=topo.correlation,
+            scattered_scaled_by=float(scale.min()),
+        ),
+    )
+
+
 # ------------------------------------------------------------------------- grids and mixtures
 
 

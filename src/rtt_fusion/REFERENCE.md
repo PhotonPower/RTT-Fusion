@@ -77,7 +77,7 @@ pip install "pybind11<3" && pip install --no-build-isolation "specklebem @ git+h
   analysis, group or meta). Missing params take the `ParamSpec.default`.
 - Light sockets accept a subset of R H G S T P; data sockets one type of `DATA_TYPES` (N, Q,
   field_map, occupancy, voxel_materials, shape, height_map, response_map, scattering_stats,
-  result, drive, bsdf). Every source/domain/splitter/detector block also has the data input `pose`.
+  result, drive, bsdf, nk, topography). Every source/domain/splitter/detector block also has the data input `pose`.
 - An evaluator `f(ctx, node, socket, inputs) -> value` computes one output; light values are
   lists of bundles. Attributes on it: `representations` (native, default R), `produces(node)`,
   `key_extra`, `uncached`. The node it gets has world coordinates (pose applied, section 1.7).

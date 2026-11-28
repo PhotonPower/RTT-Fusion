@@ -375,3 +375,19 @@ Toleranz (Vorgabe 1 %) von 1 abweicht; Transmission ohne Brechzahl dahinter wird
 | MT4 | Umrastern auf θᵢ = 15°, λ = 0,5 µm (Mitte der Gitterpunkte) | Mittel der vier Nachbarn (bilinear) | relativ 10⁻¹² |
 | MT5 | Lambert 0,2 und 0,8 (anderes Gitter) mit Gewicht 0,25 gemischt | 0,35, Bilanz 1 | relativ 10⁻¹² |
 | MT6 | Mischen zweier Flächen mit verschiedener Brechzahl dahinter | abgewiesen | ✅ |
+
+### MT7–MT10: Raue Flächen, Näherung (R36c)
+
+| Fall | Größe | Sollwert | Ergebnis |
+| --- | --- | --- | --- |
+| MT7 | Reflexionsgrad bei senkrechtem Einfall, n = 1,5 und n = 0,13 + 3i | \|(n − 1)/(n + 1)\|² | relativ 10⁻¹² |
+| MT8 | ∫ S d²f der Gauß- bzw. Exponential-PSD (σ = 2 nm, ℓ = 1 µm) | σ² | 10⁻⁹ bzw. 2 · 10⁻³ (abgeschnittener Ausläufer) |
+| MT8 | Höhenkarte 512 × 512 aus spektraler Synthese (σ = 3 nm, ℓ = 2 µm): rms und PSD bei kleinen f | 3 nm; PSD der Vorgabe | 8 % bzw. 25 % (Stichprobe) |
+| MT9 | gestreute Leistung bei senkrechtem Einfall, Silber-ähnlich, σ = λ/500, ℓ = 6λ | TIS = R₀ (4πσ/λ)² (Davies) | 0,03 % |
+| MT9 | kohärenter Anteil | R₀ exp(−(4πσ/λ)²) | relativ 10⁻⁷ |
+| MT10 | BRDF f(20° → 50°) = f(50° → 20°), Glas, Exponential-PSD | Reziprozität | relativ 10⁻¹² |
+| MT10 | kohärente Transmission in Glas n = 1,5 bei senkrechtem Einfall | 1 − 0,04 | relativ 10⁻¹² |
+
+Außerhalb von σ ≪ λ streut die Näherung mehr, als die glatte Fläche reflektiert: Der gestreute Anteil
+wird dann so verkleinert, dass die Bilanz stimmt, und der Faktor steht in der Herkunft
+(`scattered_scaled_by`).

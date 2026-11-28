@@ -366,3 +366,12 @@ Klassen zu 5°; λ = 0,45 / 0,55 / 0,65 µm.
 
 Die Prüfung `Bsdf.check` weist Daten zurück, deren Bilanz R + T + gestreut + A um mehr als die
 Toleranz (Vorgabe 1 %) von 1 abweicht; Transmission ohne Brechzahl dahinter wird abgewiesen.
+
+### MT4–MT6: Umrastern und Mischen (R36b)
+
+| Fall | Größe | Sollwert | Ergebnis |
+| --- | --- | --- | --- |
+| MT4 | gestreute Leistung je θᵢ nach dem Umrastern von 45 × 36 auf 60 × 24 Klassen | unverändert (Klassen werden über ihre Überdeckung in (sin²θ, Δφ) gemittelt, dem Maß von cos θ dω) | relativ 10⁻¹² |
+| MT4 | Umrastern auf θᵢ = 15°, λ = 0,5 µm (Mitte der Gitterpunkte) | Mittel der vier Nachbarn (bilinear) | relativ 10⁻¹² |
+| MT5 | Lambert 0,2 und 0,8 (anderes Gitter) mit Gewicht 0,25 gemischt | 0,35, Bilanz 1 | relativ 10⁻¹² |
+| MT6 | Mischen zweier Flächen mit verschiedener Brechzahl dahinter | abgewiesen | ✅ |

@@ -32,6 +32,7 @@ DATA_TYPES = frozenset(
         "scattering_stats",
         "result",
         "drive",
+        "bsdf",  # rtt_fusion.material.Bsdf (Raytatouille Fusion ADR 0011)
     }
 )
 #: Transports of a light link: "auto" or one fixed representation.

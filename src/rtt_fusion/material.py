@@ -310,6 +310,118 @@ def ggx_conductor(
     )
 
 
+# ------------------------------------------------------------------------- grids and mixtures
+
+
+def _lerp_axis(a: FloatArray, old: FloatArray, new: FloatArray, axis: int) -> FloatArray:
+    """Linear interpolation of `a` along `axis` from the grid `old` to `new` (constant outside)."""
+    if old.size == 1:
+        return np.asarray(np.repeat(np.take(a, [0], axis=axis), new.size, axis=axis))
+    i = np.clip(np.searchsorted(old, new, side="right") - 1, 0, old.size - 2)
+    w = np.clip((new - old[i]) / (old[i + 1] - old[i]), 0.0, 1.0)
+    shape = [1] * a.ndim
+    shape[axis] = new.size
+    lo, hi = np.take(a, i, axis=axis), np.take(a, i + 1, axis=axis)
+    return np.asarray(lo * (1 - w).reshape(shape) + hi * w.reshape(shape))
+
+
+def _overlaps(old: FloatArray, new: FloatArray) -> FloatArray:
+    """Lengths of the overlaps of the intervals of `old` (rows) with those of `new` (columns)."""
+    lo = np.maximum(old[:-1, None], new[None, :-1])
+    hi = np.minimum(old[1:, None], new[None, 1:])
+    return np.asarray(np.clip(hi - lo, 0.0, None))
+
+
+def resample(
+    bsdf: Bsdf,
+    wavelength: Any = None,
+    theta_in: Any = None,
+    theta_edges: Any = None,
+    phi_edges: Any = None,
+) -> Bsdf:
+    """`bsdf` on other grids (None: keep that grid). Along λ and θi linear (constant outside); the
+    bins are averaged over their overlaps in (sin²θo, Δφ), the measure in which cos θ dω is
+    uniform – so the power each incidence sends out is kept exactly."""
+    lam = bsdf.wavelength if wavelength is None else _vector("wavelength", wavelength)
+    th = bsdf.theta_in if theta_in is None else _vector("theta_in", theta_in)
+    te = bsdf.theta_edges if theta_edges is None else _vector("theta_edges", theta_edges)
+    pe = bsdf.phi_edges if phi_edges is None else _vector("phi_edges", phi_edges)
+
+    def plane(a: FloatArray) -> FloatArray:
+        return _lerp_axis(_lerp_axis(a, bsdf.theta_in, th, 0), bsdf.wavelength, lam, 1)
+
+    s_old, s_new = np.sin(bsdf.theta_edges) ** 2, np.sin(te) ** 2
+    rows = _overlaps(s_old, s_new) / np.diff(s_new)[None, :]  # (K_old, K_new)
+    cols = _overlaps(bsdf.phi_edges, pe) / np.diff(pe)[None, :]  # (P_old, P_new)
+
+    def cube(f: FloatArray | None) -> FloatArray | None:
+        if f is None:
+            return None
+        g = plane(f)
+        return np.asarray(np.einsum("jlkp,kq,pr->jlqr", g, rows, cols))
+
+    return Bsdf(
+        lam,
+        th,
+        te,
+        pe,
+        plane(bsdf.reflectance),
+        plane(bsdf.transmittance),
+        plane(bsdf.absorptance),
+        brdf=cube(bsdf.brdf),
+        btdf=cube(bsdf.btdf),
+        index_behind=bsdf.index_behind,
+        provenance={**bsdf.provenance, "resampled": "true"},
+    )
+
+
+def mix(a: Bsdf, b: Bsdf, weight: float) -> Bsdf:
+    """(1 − weight) a + weight b, on the grids of `a` (`b` resampled). Both must refract into the
+    same medium if both transmit coherently or diffusely."""
+    if not 0 <= weight <= 1:
+        raise ValueError("weight: a value in 0 … 1 is needed")
+    c = resample(b, a.wavelength, a.theta_in, a.theta_edges, a.phi_edges)
+    index = a.index_behind or c.index_behind
+    if a.index_behind is not None and c.index_behind is not None:
+        if not np.allclose(a.index_behind.at(a.wavelength), c.index_behind.at(a.wavelength)):
+            raise ValueError("the mixed BSDFs refract into media of different index")
+
+    def blend(x: FloatArray | None, y: FloatArray | None) -> FloatArray | None:
+        if x is None and y is None:
+            return None
+        xs = np.zeros_like(y) if x is None else x
+        ys = np.zeros_like(x) if y is None else y
+        return np.asarray((1 - weight) * xs + weight * ys)
+
+    def plain(x: FloatArray, y: FloatArray) -> FloatArray:
+        return np.asarray((1 - weight) * x + weight * y)
+
+    return Bsdf(
+        a.wavelength,
+        a.theta_in,
+        a.theta_edges,
+        a.phi_edges,
+        plain(a.reflectance, c.reflectance),
+        plain(a.transmittance, c.transmittance),
+        plain(a.absorptance, c.absorptance),
+        brdf=blend(a.brdf, c.brdf),
+        btdf=blend(a.btdf, c.btdf),
+        index_behind=index,
+        provenance={
+            "producer": "mix",
+            "rtt_fusion": __version__,
+            "parameters": json.dumps(
+                {
+                    "weight": weight,
+                    "a": a.provenance.get("producer", ""),
+                    "b": b.provenance.get("producer", ""),
+                },
+                sort_keys=True,
+            ),
+        },
+    )
+
+
 # --------------------------------------------------------------------------------------- files
 
 

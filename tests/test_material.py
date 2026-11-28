@@ -121,3 +121,65 @@ def test_file_round_trip_is_exact(tmp_path: object) -> None:
     assert np.array_equal(c.brdf, b.brdf)
     assert np.array_equal(c.absorptance, b.absorptance)
     assert c.provenance == b.provenance
+
+
+def test_resample_keeps_the_power_of_each_incidence() -> None:
+    b = mt.ggx_conductor(0.9, 0.4, WAVELENGTH, THETA_IN, THETA_EDGES, PHI_EDGES, sub=4)
+    finer = mt.resample(
+        b,
+        theta_edges=np.deg2rad(np.linspace(0, 90, 61)),
+        phi_edges=np.deg2rad(np.linspace(0, 180, 25)),
+    )
+    assert finer.brdf is not None and finer.brdf.shape == (3, 3, 60, 24)
+    assert finer.scattered_reflectance() == pytest.approx(b.scattered_reflectance(), rel=1e-12)
+    same = mt.resample(b)
+    assert same.brdf is not None and b.brdf is not None
+    assert np.allclose(same.brdf, b.brdf, rtol=1e-13, atol=0)
+    # between the incidence angles and wavelengths: linear
+    mid = mt.resample(b, wavelength=[0.5], theta_in=np.deg2rad([15.0]))
+    expected = 0.25 * b.scattered_reflectance()[:2, :2].sum()
+    assert mid.scattered_reflectance()[0, 0] == pytest.approx(expected, rel=1e-12)
+
+
+def test_mix_is_linear_and_resamples_the_second() -> None:
+    a = mt.lambert(0.2, WAVELENGTH, THETA_IN, THETA_EDGES, PHI_EDGES)
+    coarse = mt.lambert(
+        0.8,
+        np.array([0.4, 0.7]),
+        np.deg2rad([0.0, 45.0]),
+        np.deg2rad(np.linspace(0, 90, 10)),
+        np.deg2rad(np.linspace(0, 180, 7)),
+    )
+    m = mt.mix(a, coarse, 0.25)
+    assert m.scattered_reflectance() == pytest.approx(np.full((3, 3), 0.35), rel=1e-12)
+    assert m.balance() == pytest.approx(np.ones((3, 3)), rel=1e-12)
+    m.check()
+    with pytest.raises(ValueError):
+        mt.mix(a, coarse, 1.5)
+
+
+def test_mix_refuses_two_media_behind() -> None:
+    z = np.zeros((3, 3))
+
+    def clear(n: float) -> mt.Bsdf:
+        return mt.Bsdf(
+            WAVELENGTH,
+            THETA_IN,
+            THETA_EDGES,
+            PHI_EDGES,
+            z + 0.04,
+            z + 0.96,
+            z,
+            index_behind=mt.Spectrum(WAVELENGTH, np.full(3, n)),
+        )
+
+    assert mt.mix(clear(1.5), clear(1.5), 0.5).transmittance == pytest.approx(z + 0.96)
+    with pytest.raises(ValueError, match="different index"):
+        mt.mix(clear(1.5), clear(1.7), 0.5)
+
+
+def test_bsdf_is_a_data_type_of_the_workflow() -> None:
+    from rtt_fusion.graph.model import data_in, data_out
+
+    assert data_out("bsdf", "bsdf").accepts == frozenset({"bsdf"})
+    assert data_in("base", "bsdf").accepts == frozenset({"bsdf"})

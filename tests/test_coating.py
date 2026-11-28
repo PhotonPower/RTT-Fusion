@@ -224,3 +224,14 @@ def test_cliffordbem_sphere_averaged_over_orientations_equals_mie() -> None:
     assert bem.asymmetry()[0] == pytest.approx(mie.asymmetry()[0], abs=0.01)
     assert bem.volume == pytest.approx(mie.volume, rel=0.01)
     assert np.interp(mie.mu, bem.mu, bem.phase[0]) == pytest.approx(mie.phase[0], rel=0.05)
+
+
+def test_a_lossless_cliffordbem_particle_absorbs_nothing() -> None:
+    pytest.importorskip("cliffordbem")
+    from rtt_fusion.adapters import cliffordbem as cbem
+
+    clear = mt.RefractiveIndex(np.array([0.55]), np.array([2.6]), np.array([0.0]))
+    coarse = cbem.particle_scatter(
+        cbem.particle_mesh("sphere", 0.12, level=2), clear, 1.5, [0.55], 1, 24, 6
+    )
+    assert coarse.sigma_abs[0] == 0.0 and coarse.sigma_sca[0] > 0

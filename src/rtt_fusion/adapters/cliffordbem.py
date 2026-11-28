@@ -315,7 +315,8 @@ def particle_scatter(
 
     Accuracy: σ_sca and the phase function follow the mesh closely (curved icosphere level 3:
     0.1 %); σ_abs is a difference, so for a weak absorber its error is the mesh error times
-    σ_ext/σ_abs (level 3, σ_abs ≈ σ_ext / 50: about 7 %)."""
+    σ_ext/σ_abs (level 3, σ_abs ≈ σ_ext / 50: about 7 %). A lossless particle (k = 0) gets
+    σ_abs = 0 exactly."""
     from rtt_fusion import material as mt
 
     cb = _cb()
@@ -367,7 +368,10 @@ def particle_scatter(
         p_mu = np.interp(mu, x, intensity / sigma_sca)
         p_mu /= 2 * np.pi * np.trapezoid(p_mu, mu)
         sca.append(sigma_sca * 1e-6)  # mm²
-        ab.append(max(ext - sigma_sca, 0.0) * 1e-6)
+        # a lossless particle absorbs nothing: σ_ext − σ_sca would only carry the mesh error, which
+        # multiple scattering in a coating turns into a visible loss
+        lossless = complex(particle.at(w)).imag == 0
+        ab.append(0.0 if lossless else max(ext - sigma_sca, 0.0) * 1e-6)
         phases.append(p_mu)
 
     def attr(name: str) -> Any:

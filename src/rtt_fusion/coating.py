@@ -158,9 +158,9 @@ def coating(
         mu, w = _nodes(nodes, n_b)
         d = np.diag(2 * math.pi * mu * w)
         d_inv = np.diag(1 / (2 * math.pi * mu * w))
-        mu_t = mu_s + mu_a
+        mu_t = float(mu_s + mu_a)
         tau = mu_t * thickness
-        albedo = mu_s / mu_t if mu_t > 0 else 0.0
+        albedo = float(mu_s) / mu_t if mu_t > 0 else 0.0
         r, t = _layer_operators(albedo, tau, p_of, mu, w, m_count)
         # the Lambertian substrate (mode 0) under the layer
         r_ls = r.copy()

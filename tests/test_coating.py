@@ -176,7 +176,7 @@ def monte_carlo(
         # Russian roulette on faint photons
         faint = alive & (w < 1e-3)
         survive = rng.random(photons) < 0.1
-        w = np.where(faint & survive, w * 10, w)
+        w[faint & survive] *= 10
         alive &= ~(faint & ~survive)
     weights = np.concatenate(out_w)
     return float(weights.sum() / photons), np.stack([np.concatenate(out_mu), weights / photons])

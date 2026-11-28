@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from rtt_fusion import material as mt
+from rtt_fusion._types import FloatArray
 
 THETA_IN = np.deg2rad([0.0, 30.0, 60.0])
 THETA_EDGES = np.deg2rad(np.linspace(0.0, 90.0, 46))
@@ -53,7 +54,7 @@ def _ggx_albedo(f0: float, alpha: float, theta: float, n: int = 1500) -> float:
     co = wo[..., 2]
     d = alpha**2 / (math.pi * (h[..., 2] ** 2 * (alpha**2 - 1) + 1) ** 2)
 
-    def g1(c: np.ndarray) -> np.ndarray:
+    def g1(c: FloatArray) -> FloatArray:
         c = np.abs(c)
         return np.asarray(2 * c / (c + np.sqrt(alpha**2 + (1 - alpha**2) * c * c)))
 

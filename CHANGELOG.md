@@ -6,6 +6,9 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ### Neu
 
+- **Raue Lackoberfläche** (Raytatouille Fusion ADR 0011, Stufe M4b): `coating.coating(…,
+  roughness=α)` – GGX-Mikrofacetten an der Oberfläche, verlustfrei (`ggx_interface`,
+  `interface_flux`); seidenmatte und matte Lacke. Testfälle MT22–MT23.
 - **Untergründe des Lacks** (Raytatouille Fusion ADR 0011, Stufe M4b): `coating.coating` nimmt als
   Untergrund eine Albedo, eine glatte Fläche mit n,k (`fresnel_into`: Fresnel aus dem Bindemittel,
   z. B. Metall unter Klarlack) oder eine undurchsichtige `Bsdf`; was zwischen Deckfläche und

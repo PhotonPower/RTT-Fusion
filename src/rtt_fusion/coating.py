@@ -4,7 +4,10 @@ stage M4a): radiative transfer in the plane-parallel layer by the adding–doubl
 The layer: binder of refractive index n + ik (k absorbs: 4πk/λ per length), particles of a volume
 fraction f (number density f / V, V the particle volume) that scatter and absorb independently
 (dilute: no dependent scattering), thickness d. Above it a smooth interface to vacuum (Fresnel,
-unpolarised; total internal reflection traps light), below it a Lambertian substrate of albedo ρ.
+unpolarised; total internal reflection traps light) or a rough one (GGX microfacets, Walter et
+al. 2007: its four operators like the layer's, each direction's flux exact from an integral over
+the microfacet normals, the light single scattering loses given back – a lossless interface),
+below it a substrate: Lambertian albedo, smooth n,k or any opaque BSDF.
 
 Method (van de Hulst, Multiple Light Scattering, 1980; Prahl, Optical-Thermal Response of
 Laser-Irradiated Tissue, 1995, ch. 5): the azimuth is expanded in Fourier modes m, the polar angle
@@ -155,6 +158,74 @@ def _specular(
     return np.asarray(through * rs / (1 - fresnel(c, n_b) * through * rs))
 
 
+def ggx_interface(ki: Any, ko: Any, n_from: float, n_other: float, alpha: float) -> FloatArray:
+    """Radiance BSDF (1/sr) of a rough dielectric interface (GGX microfacets, Smith masking;
+    Walter et al., EGSR 2007) for light propagating along ki (from the side of index n_from)
+    into ko – reflected if ko leaves on the same side, else transmitted. Normal along +z; the
+    transmission carries (n_o/n_i)² as radiance does (∫ f cos = flux share × (n_o/n_i)²)."""
+    i = -np.asarray(ki, dtype=float)  # towards where the light came from
+    o = np.asarray(ko, dtype=float)
+    i, o = np.broadcast_arrays(i, o)
+    refl = np.sign(i[..., 2]) == np.sign(o[..., 2])
+    n_o = np.where(refl, n_from, n_other)
+    h = np.where(refl[..., None], i + o, -(n_from * i + n_o[..., None] * o))
+    norm = np.linalg.norm(h, axis=-1, keepdims=True)
+    h = h / np.where(norm > 0, norm, 1.0)
+    h = h * np.where(h[..., 2:3] < 0, -1.0, 1.0)
+    ih, oh = np.sum(i * h, axis=-1), np.sum(o * h, axis=-1)
+    a2 = alpha * alpha
+    d = a2 / (math.pi * (h[..., 2] ** 2 * (a2 - 1) + 1) ** 2)
+
+    def g1(v: FloatArray, vh: FloatArray) -> FloatArray:
+        vz2 = np.maximum(v[..., 2] ** 2, 1e-300)
+        lam = np.sqrt(1 + a2 * np.clip(1 - vz2, 0.0, None) / vz2)
+        return np.asarray(np.where(vh * v[..., 2] > 0, 2 / (1 + lam), 0.0))
+
+    g = g1(i, ih) * g1(o, oh)
+    f_r = fresnel(np.abs(ih), n_from / n_other)
+    cos_io = np.maximum(np.abs(i[..., 2] * o[..., 2]), 1e-300)
+    reflected = f_r * d * g / (4 * cos_io)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        den = (n_from * ih + n_o * oh) ** 2
+        transmitted = np.abs(ih * oh) / cos_io * n_o**2 * (1 - f_r) * d * g / den
+    transmitted = np.where((ih * oh < 0) & (den > 0), transmitted, 0.0) * (n_o / n_from) ** 2
+    return np.asarray(np.where(refl, reflected, np.nan_to_num(transmitted)))
+
+
+def _interface_modes(
+    mu_o: FloatArray,
+    z_o: float,
+    mu_i: FloatArray,
+    z_i: float,
+    n_from: float,
+    n_other: float,
+    alpha: float,
+    modes: int,
+) -> FloatArray:
+    """Fourier modes (m, o, i) of ggx_interface over Δφ (the propagation azimuths' difference)
+    for light propagating with cosines mu_i (z sign z_i) into mu_o (z sign z_o)."""
+    n_phi = 2 * math.ceil(max(4 * modes + 4, 128, 8 * math.pi / alpha) / 2)  # lobes ~α wide
+    phi = 2 * math.pi * np.arange(n_phi) / n_phi
+    si, so = np.sqrt(1 - mu_i**2), np.sqrt(1 - mu_o**2)
+    ki = np.stack([si, np.zeros_like(si), z_i * mu_i], axis=-1)[None, :, None, :]
+    out = np.empty((modes + 1, mu_o.size, mu_i.size))
+    rows = max(1, 40_000 // max(1, mu_i.size * n_phi // 8))  # a few MB at a time (8 GB machines)
+    for lo in range(0, mu_o.size, rows):
+        sl = slice(lo, lo + rows)
+        ko = np.stack(
+            [
+                so[sl, None] * np.cos(phi)[None, :],
+                so[sl, None] * np.sin(phi)[None, :],
+                np.broadcast_to(z_o * mu_o[sl, None], (so[sl].size, n_phi)),
+            ],
+            axis=-1,
+        )[:, None, :, :]
+        f = ggx_interface(ki, ko, n_from, n_other, alpha)  # (o, i, φ)
+        spec = np.fft.rfft(f, axis=2).real / n_phi
+        out[:, sl, :] = np.moveaxis(spec[:, :, : modes + 1], 2, 0)
+    return out
+
+
 def _tabulated_phase(mu: FloatArray, p: FloatArray) -> Any:
     def p_of(c: Any) -> Any:
         return np.interp(c, mu, p)
@@ -181,6 +252,144 @@ def _nodes(count: int, n: float) -> tuple[FloatArray, FloatArray]:
     return mu, w
 
 
+def _cells(mu: FloatArray, w: FloatArray, count: int) -> tuple[FloatArray, FloatArray]:
+    """count cosines spread over each node's cell and their weights (n, count; a row sums to 1):
+    the cells' edges are the cumulative weights, which separate the Gauss nodes
+    (Chebyshev–Markov–Stieltjes); uniform in θ within a cell, weighted by sin θ (= dμ), so that a
+    lobe near the normal, narrow in μ, is still met. Averaging a kernel over the cell keeps the
+    flux of a lobe narrower than the nodes' spacing."""
+    edges = np.clip(np.concatenate([[0.0], np.cumsum(w)]), 0.0, 1.0)
+    t_hi, t_lo = np.arccos(edges[:-1]), np.arccos(edges[1:])
+    frac = (np.arange(count) + 0.5) / count
+    theta = t_lo[:, None] + (t_hi - t_lo)[:, None] * frac[None, :]
+    weight = np.sin(theta)
+    weight = weight / np.maximum(weight.sum(axis=1, keepdims=True), 1e-300)
+    return np.asarray(np.cos(theta)), np.asarray(weight)
+
+
+def interface_flux(
+    mu_i: Any, n_from: float, n_other: float, alpha: float, count: int = 96
+) -> tuple[FloatArray, FloatArray]:
+    """The shares of the flux arriving with cosines mu_i that ggx_interface reflects and
+    transmits (single scattering on the microfacets: the rest is lost), integrated over the
+    microfacet normals h in the variable of their distribution D(h) cos θ_h (smooth for any α)."""
+    mu_i = np.atleast_1d(np.asarray(mu_i, dtype=float))
+    xi = (np.arange(count) + 0.5) / count
+    phi = 2 * math.pi * (np.arange(count) + 0.5) / count
+    t = np.arctan(alpha * np.sqrt(xi / (1 - xi)))  # θ_h with uniform D(h) cos θ_h dω
+    h = np.stack(
+        [
+            np.sin(t)[:, None] * np.cos(phi)[None, :],
+            np.sin(t)[:, None] * np.sin(phi)[None, :],
+            np.broadcast_to(np.cos(t)[:, None], (count, count)),
+        ],
+        axis=-1,
+    ).reshape(-1, 3)
+    a2 = alpha * alpha
+
+    def g1(vz: FloatArray, vh: FloatArray) -> FloatArray:
+        vz2 = np.maximum(vz**2, 1e-300)
+        lam = np.sqrt(1 + a2 * np.clip(1 - vz2, 0.0, None) / vz2)
+        return np.asarray(np.where(vh * vz > 0, 2 / (1 + lam), 0.0))
+
+    eta = n_from / n_other
+    reflected, transmitted = np.zeros(mu_i.size), np.zeros(mu_i.size)
+    for k, c_i in enumerate(mu_i):
+        i = np.array([math.sqrt(max(1 - c_i * c_i, 0.0)), 0.0, c_i])
+        ih = h @ i
+        front = ih > 0
+        weight = np.where(front, ih / (c_i * h[:, 2]), 0.0) * g1(np.full(ih.size, c_i), ih)
+        f = fresnel(np.abs(ih), eta)
+        o_r = 2 * ih[:, None] * h - i
+        gr = g1(o_r[:, 2], np.sum(o_r * h, axis=1))
+        reflected[k] = np.mean(weight * f * gr * (o_r[:, 2] > 0))
+        root = 1 - eta**2 * (1 - ih**2)
+        o_t = -eta * i + (eta * ih - np.sqrt(np.clip(root, 0.0, None)))[:, None] * h
+        gt = g1(o_t[:, 2], np.sum(o_t * h, axis=1))
+        transmitted[k] = np.mean(np.where(root > 0, weight * (1 - f) * gt * (o_t[:, 2] < 0), 0.0))
+    return reflected, transmitted
+
+
+def _rough_top(
+    r_ls: FloatArray,
+    mu: FloatArray,
+    w: FloatArray,
+    n_b: float,
+    alpha: float,
+    modes: int,
+    th: FloatArray,
+    mu_out_air: FloatArray,
+    u: FloatArray,
+    dphi: FloatArray,
+    weight_m: FloatArray,
+    cosines: FloatArray,
+    theta_edges: FloatArray,
+    phi_edges: FloatArray,
+    sub: int,
+) -> FloatArray:
+    """The BRDF bins (θi, θo, Δφ) of the layer r_ls under a rough top surface: the surface's own
+    reflection plus T_up (1 − R_ls R_int)⁻¹ R_ls T_down, mode by mode."""
+    n = mu.size
+    d = np.diag(2 * math.pi * mu * w)
+    eye = np.eye(n)
+    k_bins, p_bins = theta_edges.size - 1, phi_edges.size - 1
+    s2_edges = np.sin(theta_edges) ** 2
+    c = 6
+    cells, cw = _cells(mu, w, c)
+    flat = cells.reshape(-1)
+    mu_in_air = np.cos(th)
+    # kernels averaged over the nodes' cells (on the integrated side; both for the internal one)
+    r_int = _interface_modes(flat, -1.0, flat, +1.0, n_b, 1.0, alpha, modes)
+    r_int = np.einsum("mocid,oc,id->moi", r_int.reshape(modes + 1, n, c, n, c), cw, cw)
+    t_up = _interface_modes(mu_out_air, +1.0, flat, +1.0, n_b, 1.0, alpha, modes)
+    t_up = np.einsum("mkid,id->mki", t_up.reshape(modes + 1, mu_out_air.size, n, c), cw)
+    t_down = _interface_modes(flat, -1.0, mu_in_air, -1.0, 1.0, n_b, alpha, modes)
+    t_down = np.einsum("mocj,oc->moj", t_down.reshape(modes + 1, n, c, th.size), cw)
+    # every column carries the exact flux of its direction (interface_flux), and what single
+    # scattering on the microfacets loses goes back to reflection and transmission in proportion
+    # (the interface is lossless; white furnace)
+    r_in, t_in = interface_flux(mu, n_b, 1.0, alpha)
+    r_air, t_air = interface_flux(mu_in_air, 1.0, n_b, alpha)
+    e_in, e_air = np.maximum(r_in + t_in, 1e-300), np.maximum(r_air + t_air, 1e-300)
+    d_diag = 2 * math.pi * mu * w
+    w_air = math.pi * np.repeat(np.diff(s2_edges) / sub, sub)  # flux weights of the θo points
+
+    def scaled(op: FloatArray, have: FloatArray, want: FloatArray) -> FloatArray:
+        factor = np.where(have > 1e-14, want / np.where(have > 1e-14, have, 1.0), 1.0)
+        return np.asarray(op * factor[None, None, :])
+
+    r_int = scaled(r_int, d_diag @ r_int[0], r_in / e_in)
+    t_up = scaled(t_up, w_air @ t_up[0], t_in / e_in / n_b**2)
+    t_down = scaled(t_down, d_diag @ t_down[0], t_air / e_air * n_b**2)
+    bins = mt.bin_weights(theta_edges, phi_edges)
+    f_m = np.zeros((modes + 1, mu_out_air.size, th.size))
+    for m in range(modes + 1):
+        up = np.linalg.solve(eye - r_ls[m] @ (r_int[m] @ d), r_ls[m] @ t_down[m])  # (node, θi)
+        f_m[m] = t_up[m] @ d @ up
+    out = np.zeros((th.size, k_bins, p_bins))
+    so = np.sqrt(u)
+    for j, ti in enumerate(th):
+        ki = np.array([math.sin(ti), 0.0, -math.cos(ti)])
+        ko = np.stack(
+            [
+                so[:, None] * np.cos(dphi)[None, :],
+                so[:, None] * np.sin(dphi)[None, :],
+                np.broadcast_to(mu_out_air[:, None], (so.size, dphi.size)),
+            ],
+            axis=-1,
+        )
+        below = np.einsum("m,mk,mp->kp", weight_m, f_m[:, :, j], cosines)
+        top = (
+            ggx_interface(ki, ko, 1.0, n_b, alpha)
+            .reshape(k_bins, sub, p_bins, sub)
+            .mean(axis=(1, 3))
+        )
+        have = float(np.sum(top * bins))
+        top = top * (r_air[j] / e_air[j] / have if have > 1e-14 else 1.0)
+        out[j] = np.clip(below.reshape(k_bins, sub, p_bins, sub).mean(axis=(1, 3)) + top, 0.0, None)
+    return out
+
+
 def coating(
     binder: mt.RefractiveIndex,
     particles: mt.ParticleScatter | None,
@@ -193,6 +402,7 @@ def coating(
     nodes: int = 24,
     modes: int | None = None,
     sub: int = 3,
+    roughness: float = 0.0,
 ) -> mt.Bsdf:
     """The BSDF of the coating at the particles' wavelengths (without particles: a BSDF
     substrate's, else 0.55 µm):
@@ -202,7 +412,13 @@ def coating(
 
     Light that is not scattered between the top surface and a specular substrate stays specular:
     that part, T_top² R_s e^(−2τ/μ) / (1 − R_int R_s e^(−2τ/μ)) in the binder, is taken out of the
-    diffuse part and added to the coherent reflectance (no thin-film interference: incoherent)."""
+    diffuse part and added to the coherent reflectance (no thin-film interference: incoherent).
+
+    `roughness` > 0: the top surface is rough, GGX microfacets of that α (ggx_interface): its
+    reflection, the transmission both ways and the internal reflection (total included) are
+    operators like the layer's, all of the light scatters (no coherent part). Single scattering on
+    the microfacets loses some light at large α and grazing angles (the model's, not the
+    method's); narrow lobes need more nodes (α ≳ 0.1 with the default 24)."""
     if isinstance(substrate, mt.RefractiveIndex):
         described: float | str = "smooth n,k"
     elif isinstance(substrate, mt.Bsdf):
@@ -213,6 +429,8 @@ def coating(
             raise ValueError("the substrate albedo must lie in [0, 1]")
     if not 0 <= fraction < 1 or thickness < 0:
         raise ValueError("fraction in [0, 1), thickness ≥ 0 and substrate albedo in [0, 1]")
+    if not 0 <= roughness <= 1:
+        raise ValueError("roughness: α in [0, 1]")
     # the particles' wavelengths, else a BSDF substrate's (its colour), else 0.55 µm
     if particles is not None:
         lam = particles.wavelength
@@ -266,6 +484,25 @@ def coating(
                 for m in range(m_count + 1)
             ]
         )
+        if roughness > 0:
+            brdf[:, li] = _rough_top(
+                r_ls,
+                mu,
+                w,
+                n_b,
+                roughness,
+                m_count,
+                th,
+                mu_out_air,
+                u,
+                dphi,
+                weight_m,
+                cosines,
+                te,
+                pe,
+                sub,
+            )
+            continue
         # the interface's internal reflection (total for μ below the critical cosine)
         r_int = fresnel(mu, n_b)
         gamma = np.diag(r_int)
@@ -318,6 +555,7 @@ def coating(
                     "particles": particles.provenance.get("producer", "") if particles else "",
                     "nodes": nodes,
                     "modes": m_count,
+                    "roughness": roughness,
                 }
             ),
         },

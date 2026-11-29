@@ -435,3 +435,20 @@ Licht, das zwischen Deckfläche und spiegelndem Untergrund nicht gestreut wird, 
 jedem Fourier-Modus wird dieser diagonale Anteil e^(−2τ/μ) Rₛ/(1 − R_int e^(−2τ/μ) Rₛ) vom diffusen
 Kern abgezogen und dem kohärenten Reflexionsgrad zugeschlagen (sonst stünde ein Spiegelbild als
 verschmierter Fleck in der BRDF).
+
+### MT22–MT23: raue Lackoberfläche (R36g)
+
+Die Oberfläche als GGX-Mikrofacetten-Grenzfläche (Walter et al. 2007) mit Rauheit α: Reflexion
+außen, Transmission in beide Richtungen und innere Reflexion (Totalreflexion eingeschlossen) als
+Operatoren in Fourier-Moden. Jede Spalte trägt den exakten Fluss ihrer Richtung (Integral über die
+Mikrofacetten-Normalen, im Maß D(h) cos θ_h glatt für jedes α); was die Einfachstreuung an den
+Facetten verliert, geht anteilig an Reflexion und Transmission zurück (die Grenzfläche ist
+verlustfrei). Die Kerne werden über die Zellen der Knoten gemittelt (Grenzen: kumulierte
+Gauß-Gewichte), damit schmale Keulen ihren Fluss behalten.
+
+| Fall | Größe | Sollwert | Ergebnis |
+| --- | --- | --- | --- |
+| MT22 | α = 0,05, klares Bindemittel 1,5 über Lambert 0,8 | glatte Oberfläche (R + gestreut) | 1 % (0,6339 / 0,6328) |
+| MT22 | verlustfreier Lack über weißem Lambert, α = 0,1 / 0,3 / 0,6; über idealem Spiegel, α = 0,2 | alles kommt zurück | 2 · 10⁻³ / 3 · 10⁻³ |
+| MT23 | α = 0,3, streuende Schicht (τ = 0,55, g = 0,6) über Lambert 0,5, θᵢ = 0° und 45° | Monte-Carlo-Photonenlauf mit Mikrofacetten-Sampling (verlustfrei normiert, eigene Tabelle) | Reflexion 0,7–1,2 % (Toleranz 2 %); mittlerer Austrittskosinus 0,001 (0,01) |
+

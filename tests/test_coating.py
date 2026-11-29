@@ -10,6 +10,7 @@ Greenstein scattering, Fresnel interface with total internal reflection, Lambert
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import numpy as np
 import pytest
@@ -98,6 +99,82 @@ def test_a_lossless_coating_on_white_returns_everything() -> None:
     )
 
 
+def hg_turn(u: FloatArray, g: float, rng: np.random.Generator) -> FloatArray:
+    """The directions u turned by Henyey–Greenstein scattering of asymmetry g."""
+    xi = rng.random(u.shape[0])
+    cos_t = (1 + g**2 - ((1 - g**2) / (1 - g + 2 * g * xi)) ** 2) / (2 * g)
+    sin_t = np.sqrt(np.clip(1 - cos_t**2, 0, None))
+    phi = 2 * math.pi * rng.random(u.shape[0])
+    ux, uy, uz = u[:, 0], u[:, 1], u[:, 2]
+    den = np.sqrt(np.clip(1 - uz**2, 1e-12, None))
+    flat = np.abs(uz) > 0.99999
+    nx = np.where(
+        flat,
+        sin_t * np.cos(phi),
+        sin_t * (ux * uz * np.cos(phi) - uy * np.sin(phi)) / den + ux * cos_t,
+    )
+    ny = np.where(
+        flat,
+        sin_t * np.sin(phi),
+        sin_t * (uy * uz * np.cos(phi) + ux * np.sin(phi)) / den + uy * cos_t,
+    )
+    nz = np.where(flat, np.sign(uz) * cos_t, -sin_t * np.cos(phi) * den + uz * cos_t)
+    return np.asarray(np.stack([nx, ny, nz], axis=1))
+
+
+def rough_event(
+    k: FloatArray,
+    n_from: float,
+    n_other: float,
+    alpha: float,
+    rng: np.random.Generator,
+    furnace: Any = None,
+) -> tuple[FloatArray, FloatArray]:
+    """A rough (GGX) interface hit by light propagating along k (local frame: normal +z towards
+    the side it comes from, k_z < 0): microfacet normal h sampled from D(h) cos θ_h, reflected
+    with the probability F(i·h), else refracted. Returns the new propagation directions (o_z > 0:
+    reflected, o_z < 0: transmitted) and the weights |i·h| G1(i) G1(o) / (i_z h_z) (Walter et al.
+    2007), divided by furnace(i_z) if given (their mean over h: then no light is lost)."""
+    i = -k
+    m = i.shape[0]
+    xi, phi = rng.random(m), 2 * math.pi * rng.random(m)
+    t = np.arctan(alpha * np.sqrt(xi / (1 - xi)))
+    h = np.stack([np.sin(t) * np.cos(phi), np.sin(t) * np.sin(phi), np.cos(t)], axis=1)
+    ih = np.sum(i * h, axis=1)
+    eta = n_from / n_other
+    f = ct.fresnel(np.clip(np.abs(ih), 0.0, 1.0), eta)
+    reflect = rng.random(m) < f
+    root = 1 - eta**2 * (1 - ih**2)
+    o_r = 2 * ih[:, None] * h - i
+    o_t = -eta * i + (eta * ih - np.sqrt(np.clip(root, 0.0, None)))[:, None] * h
+    o = np.where(reflect[:, None], o_r, o_t)
+    a2 = alpha * alpha
+
+    def g1(v: FloatArray) -> FloatArray:
+        vz2 = np.maximum(v[:, 2] ** 2, 1e-300)
+        lam = np.sqrt(1 + a2 * np.clip(1 - vz2, 0.0, None) / vz2)
+        return np.asarray(np.where(np.sum(v * h, axis=1) * v[:, 2] > 0, 2 / (1 + lam), 0.0))
+
+    valid = (ih > 0) & np.where(reflect, o[:, 2] > 0, o[:, 2] < 0)
+    w = np.where(valid, ih / (i[:, 2] * h[:, 2]), 0.0) * g1(i) * g1(o)
+    if furnace is not None:
+        w = w / furnace(i[:, 2])
+    return o, w
+
+
+def furnace_table(n_from: float, n_other: float, alpha: float) -> Any:
+    """The mean weight of rough_event over h for 48 incident cosines (its own sampling): what a
+    single microfacet bounce keeps; dividing by it gives the lossless interface."""
+    rng = np.random.default_rng(11)
+    cosines = np.linspace(0.01, 1.0, 48)
+    means = []
+    for c in cosines:
+        k = np.tile([-math.sqrt(1 - c * c), 0.0, -c], (40_000, 1))
+        means.append(rough_event(k, n_from, n_other, alpha, rng)[1].mean())
+    table = np.array(means)
+    return lambda c: np.interp(c, cosines, table)
+
+
 def monte_carlo(
     theta: float,
     n: float,
@@ -109,19 +186,31 @@ def monte_carlo(
     photons: int = 200_000,
     seed: int = 4,
     metal: complex | None = None,
+    alpha: float = 0.0,
 ) -> tuple[float, FloatArray]:
     """Diffusely reflected power (the coherent Fresnel part not included) and the escaping
-    directions' cosines in vacuum, with their weights."""
+    directions' cosines in vacuum, with their weights. alpha > 0: a rough top surface (GGX,
+    lossless), its own reflection included."""
     rng = np.random.default_rng(seed)
     c0 = math.cos(theta)
-    r0 = float(ct.fresnel(np.array([c0]), 1 / n)[0])
-    st = math.sin(theta) / n
-    u = np.tile([st, 0.0, math.sqrt(1 - st**2)], (photons, 1))  # z downward
-    z = np.zeros(photons)
-    w = np.full(photons, 1 - r0)
-    mu_t = mu_s + mu_a
     out_w, out_mu = [], []
     alive = np.ones(photons, dtype=bool)
+    if alpha > 0:
+        from_air, from_inside = furnace_table(1.0, n, alpha), furnace_table(n, 1.0, alpha)
+        k0 = np.tile([math.sin(theta), 0.0, -c0], (photons, 1))  # local: air above
+        o, w = rough_event(k0, 1.0, n, alpha, rng, from_air)
+        back = o[:, 2] > 0
+        out_w.append(w[back])
+        out_mu.append(o[back, 2])
+        alive &= ~back
+        u = np.stack([o[:, 0], o[:, 1], -o[:, 2]], axis=1)  # layer frame: z downward
+    else:
+        r0 = float(ct.fresnel(np.array([c0]), 1 / n)[0])
+        st = math.sin(theta) / n
+        u = np.tile([st, 0.0, math.sqrt(1 - st**2)], (photons, 1))  # z downward
+        w = np.full(photons, 1 - r0)
+    z = np.zeros(photons)
+    mu_t = mu_s + mu_a
     for _ in range(3000):
         idx = np.nonzero(alive)[0]
         if idx.size == 0:
@@ -151,38 +240,29 @@ def monte_carlo(
         # top: part escapes, part is reflected back (total internal reflection included)
         k = idx[up]
         z[k] = 0.0
-        cos_in = -u[k, 2]
-        refl = ct.fresnel(cos_in, n)
-        esc = (1 - refl) * w[k]
-        sin_air = n * np.sqrt(np.clip(1 - cos_in**2, 0, None))
-        ok = sin_air < 1
-        out_w.append(esc[ok])
-        out_mu.append(np.sqrt(1 - sin_air[ok] ** 2))
-        w[k] *= refl
-        u[k, 2] = -u[k, 2]
+        if alpha > 0:  # local frame: normal towards the binder = layer +z, so k as it is
+            o, wt = rough_event(u[k], n, 1.0, alpha, rng, from_inside)
+            gone = o[:, 2] < 0
+            out_w.append(w[k][gone] * wt[gone])
+            out_mu.append(-o[gone, 2])
+            w[k] *= wt
+            u[k] = o
+            alive[k[gone]] = False
+        else:
+            cos_in = -u[k, 2]
+            refl = ct.fresnel(cos_in, n)
+            esc = (1 - refl) * w[k]
+            sin_air = n * np.sqrt(np.clip(1 - cos_in**2, 0, None))
+            ok = sin_air < 1
+            out_w.append(esc[ok])
+            out_mu.append(np.sqrt(1 - sin_air[ok] ** 2))
+            w[k] *= refl
+            u[k, 2] = -u[k, 2]
         # scattering
         k = idx[inside]
         z[k] = z_new[inside]
         w[k] *= mu_s / mu_t
-        xi = rng.random(k.size)
-        cos_t = (1 + g**2 - ((1 - g**2) / (1 - g + 2 * g * xi)) ** 2) / (2 * g)
-        sin_t = np.sqrt(np.clip(1 - cos_t**2, 0, None))
-        phi = 2 * math.pi * rng.random(k.size)
-        ux, uy, uz = u[k, 0], u[k, 1], u[k, 2]
-        den = np.sqrt(np.clip(1 - uz**2, 1e-12, None))
-        flat = np.abs(uz) > 0.99999
-        nx = np.where(
-            flat,
-            sin_t * np.cos(phi),
-            sin_t * (ux * uz * np.cos(phi) - uy * np.sin(phi)) / den + ux * cos_t,
-        )
-        ny = np.where(
-            flat,
-            sin_t * np.sin(phi),
-            sin_t * (uy * uz * np.cos(phi) + ux * np.sin(phi)) / den + uy * cos_t,
-        )
-        nz = np.where(flat, np.sign(uz) * cos_t, -sin_t * np.cos(phi) * den + uz * cos_t)
-        u[k] = np.stack([nx, ny, nz], axis=1)
+        u[k] = hg_turn(u[k], g, rng)
         # Russian roulette on faint photons
         faint = alive & (w < 1e-3)
         survive = rng.random(photons) < 0.1
@@ -339,3 +419,71 @@ def test_a_clear_coat_keeps_the_colours_of_its_substrate() -> None:
     for li, rho in enumerate([0.1, 0.2, 0.8]):
         plain = ct.coating(binder, None, 0.0, 0.02, rho, THETA_IN, THETA_EDGES, PHI_EDGES)
         assert diffuse[li] == pytest.approx(plain.scattered_reflectance()[0, 0], rel=1e-9)
+
+
+def test_rough_top_tends_to_the_smooth_one_and_loses_nothing() -> None:
+    binder = mt.RefractiveIndex(np.array([0.55]), np.array([1.5]), np.array([0.0]))
+    smooth = ct.coating(binder, None, 0.0, 0.03, 0.8, THETA_IN, THETA_EDGES, PHI_EDGES)
+    nearly = ct.coating(
+        binder, None, 0.0, 0.03, 0.8, THETA_IN, THETA_EDGES, PHI_EDGES, roughness=0.05
+    )
+    total_s = smooth.reflectance[:, 0] + smooth.scattered_reflectance()[:, 0]
+    assert nearly.scattered_reflectance()[:, 0] == pytest.approx(total_s, rel=0.01)
+    assert np.all(nearly.reflectance == 0)  # a rough surface has no coherent part
+    for alpha in (0.1, 0.3, 0.6):  # a white furnace: lossless binder on a white substrate
+        white = ct.coating(
+            binder, None, 0.0, 0.03, 1.0, THETA_IN, THETA_EDGES, PHI_EDGES, roughness=alpha
+        )
+        assert white.scattered_reflectance()[:, 0] == pytest.approx([1.0, 1.0], abs=2e-3)
+        white.check()
+    mirror = mt.Bsdf(
+        np.array([0.55]),
+        np.deg2rad(np.arange(0.0, 90.0, 5.0)),
+        THETA_EDGES,
+        PHI_EDGES,
+        np.ones((18, 1)),
+        np.zeros((18, 1)),
+        np.zeros((18, 1)),
+    )
+    silver = mt.RefractiveIndex(np.array([0.55]), np.array([0.12]), np.array([3.3]))
+    for under, expected in ((mirror, 1.0), (silver, None)):
+        rough = ct.coating(
+            binder, None, 0.0, 0.03, under, THETA_IN, THETA_EDGES, PHI_EDGES, roughness=0.2
+        )
+        total = rough.scattered_reflectance()[:, 0]
+        if expected is not None:  # the specular substrate's path through the rough top
+            assert total == pytest.approx([expected, expected], abs=3e-3)
+        else:  # lacquered silver, roughened: a little darker than the mirror, still bright
+            assert np.all((total > 0.85) & (total < 1.0))
+
+
+@pytest.mark.parametrize("theta_deg", [0.0, 45.0])
+def test_rough_top_against_a_monte_carlo_walk(theta_deg: float) -> None:
+    """Rough top (α = 0.3) over a scattering layer on a Lambertian substrate: the reflected power
+    and its mean cosine against a photon walk that samples the microfacets (Walter et al. 2007)."""
+    n, g, d, rho, alpha = 1.5, 0.6, 0.5, 0.5, 0.3
+    mu_s, mu_a = 1.0, 0.1
+    binder = mt.RefractiveIndex(np.array([0.55]), np.array([n]), np.array([0.0]))
+    b = ct.coating(
+        binder,
+        hg(g, mu_s / 0.1, mu_a / 0.1),
+        0.1,
+        d,
+        rho,
+        THETA_IN,
+        THETA_EDGES,
+        PHI_EDGES,
+        roughness=alpha,
+    )
+    j = list(np.rad2deg(THETA_IN)).index(theta_deg)
+    total, (mu_out, w_out) = monte_carlo(
+        math.radians(theta_deg), n, mu_s, mu_a, g, d, rho, photons=100_000, alpha=alpha
+    )
+    model = b.scattered_reflectance()[j, 0]
+    assert model == pytest.approx(total, rel=0.02), (model, total)
+    centres = np.cos(0.5 * (THETA_EDGES[:-1] + THETA_EDGES[1:]))
+    assert b.brdf is not None
+    flux = np.einsum("kp,kp->k", b.brdf[j, 0], mt.bin_weights(THETA_EDGES, PHI_EDGES))
+    mean_model = float(np.sum(flux * centres) / flux.sum())
+    mean_walk = float(np.sum(w_out * mu_out) / w_out.sum())
+    assert mean_model == pytest.approx(mean_walk, abs=0.01), (mean_model, mean_walk)

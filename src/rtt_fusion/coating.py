@@ -82,6 +82,79 @@ def _layer_operators(
     return r, t
 
 
+def fresnel_into(cos_i: Any, n1: float, n2: complex) -> FloatArray:
+    """Unpolarised Fresnel reflectance from a medium of real index n1 into one of complex index
+    n2 = n + ik (an absorbing substrate), for light arriving with cos_i (Born/Wolf 1.5; 14.2)."""
+    c = np.asarray(cos_i, dtype=float)
+    ct = np.sqrt(1 - (n1 / n2) ** 2 * (1 - c**2) + 0j)
+    rs = (n1 * c - n2 * ct) / (n1 * c + n2 * ct)
+    rp = (n2 * c - n1 * ct) / (n2 * c + n1 * ct)
+    return np.asarray(0.5 * (np.abs(rs) ** 2 + np.abs(rp) ** 2))
+
+
+def _substrate(
+    substrate: Any, wl: float, n_b: float, mu: FloatArray, w: FloatArray, modes: int
+) -> tuple[FloatArray, FloatArray]:
+    """The substrate seen from the binder: its specular reflectance at the nodes (n) and the
+    operators of its diffuse part (modes + 1, n, n). A number is a Lambertian albedo, a
+    RefractiveIndex a smooth surface (Fresnel from the binder), a Bsdf its table (taken as given:
+    measured or computed for light from vacuum – the binder's index changes it, which is left
+    out)."""
+    n = mu.size
+    d = np.diag(2 * math.pi * mu * w)
+    ops = np.zeros((modes + 1, n, n))
+    if isinstance(substrate, mt.RefractiveIndex):
+        return fresnel_into(mu, n_b, complex(substrate.at(wl))), ops
+    if isinstance(substrate, mt.Bsdf):
+        b = mt.resample(substrate, wavelength=[wl])
+        theta = np.arccos(np.clip(mu, 0.0, 1.0))
+        spec = np.interp(theta, b.theta_in, b.reflectance[:, 0])
+        if b.brdf is not None:
+            # f(θo, θi, Δφ): linear in θi between the table's rows, constant in a bin of θo and Δφ;
+            # its modes (1/2π) ∫ f cos(mΔφ) dΔφ over ±Δφ = (1/π) Σ_p f_p ∫_bin cos(mΔφ) dΔφ
+            k = np.clip(
+                np.searchsorted(b.theta_edges, theta, side="right") - 1, 0, b.theta_edges.size - 2
+            )
+            rows = np.array(
+                [
+                    np.interp(theta, b.theta_in, b.brdf[:, 0, kk, p])
+                    for kk in range(b.theta_edges.size - 1)
+                    for p in range(b.phi_edges.size - 1)
+                ]
+            )
+            table = rows.reshape(
+                b.theta_edges.size - 1, b.phi_edges.size - 1, n
+            )  # (θo bin, φ bin, μi)
+            lo, hi = b.phi_edges[:-1], b.phi_edges[1:]
+            for m in range(modes + 1):
+                share = (
+                    (hi - lo) / math.pi
+                    if m == 0
+                    else (np.sin(m * hi) - np.sin(m * lo)) / (m * math.pi)
+                )
+                f_m = np.einsum("kpi,p->ki", table, share)[k, :]  # (μo, μi)
+                ops[m] = f_m @ d
+        return np.asarray(spec, dtype=float), ops
+    albedo = float(substrate)
+    ops[0] = (albedo / math.pi) * np.ones((n, n)) @ d
+    return np.zeros(n), ops
+
+
+def _specular(
+    c: Any, tau: float, mu: FloatArray, spec_sub: FloatArray, substrate: Any, wl: float, n_b: float
+) -> FloatArray:
+    """The unscattered light in the binder that a specular substrate sends back up at the cosines
+    c, with its multiple reflections between the substrate and the top surface:
+    e^(−2τ/μ) R_s / (1 − R_int e^(−2τ/μ) R_s)."""
+    c = np.asarray(c, dtype=float)
+    through = np.exp(-2 * tau / np.maximum(c, 1e-12))
+    if isinstance(substrate, mt.RefractiveIndex):
+        rs = fresnel_into(c, n_b, complex(substrate.at(wl)))
+    else:
+        rs = np.interp(c, mu, spec_sub)
+    return np.asarray(through * rs / (1 - fresnel(c, n_b) * through * rs))
+
+
 def _tabulated_phase(mu: FloatArray, p: FloatArray) -> Any:
     def p_of(c: Any) -> Any:
         return np.interp(c, mu, p)
@@ -113,7 +186,7 @@ def coating(
     particles: mt.ParticleScatter | None,
     fraction: float,
     thickness: float,
-    substrate: float,
+    substrate: float | mt.RefractiveIndex | mt.Bsdf,
     theta_in: Any,
     theta_edges: Any,
     phi_edges: Any,
@@ -122,9 +195,22 @@ def coating(
     sub: int = 3,
 ) -> mt.Bsdf:
     """The BSDF of the coating at the particles' wavelengths (or 0.55 µm without particles):
-    binder `binder`, volume fraction `fraction` of `particles`, `thickness` (mm), Lambertian
-    substrate albedo `substrate`. Opaque: what is not reflected is absorbed."""
-    if not 0 <= fraction < 1 or thickness < 0 or not 0 <= substrate <= 1:
+    binder `binder`, volume fraction `fraction` of `particles`, `thickness` (mm) on a substrate –
+    a Lambertian albedo, a smooth surface of a RefractiveIndex (e.g. a metal: Fresnel from the
+    binder) or an opaque Bsdf. Opaque: what is not reflected is absorbed.
+
+    Light that is not scattered between the top surface and a specular substrate stays specular:
+    that part, T_top² R_s e^(−2τ/μ) / (1 − R_int R_s e^(−2τ/μ)) in the binder, is taken out of the
+    diffuse part and added to the coherent reflectance (no thin-film interference: incoherent)."""
+    if isinstance(substrate, mt.RefractiveIndex):
+        described: float | str = "smooth n,k"
+    elif isinstance(substrate, mt.Bsdf):
+        described = f"bsdf {substrate.provenance.get('producer', '')}"
+    else:
+        described = float(substrate)
+        if not 0 <= described <= 1:
+            raise ValueError("the substrate albedo must lie in [0, 1]")
+    if not 0 <= fraction < 1 or thickness < 0:
         raise ValueError("fraction in [0, 1), thickness ≥ 0 and substrate albedo in [0, 1]")
     lam = particles.wavelength if particles is not None else np.array([0.55])
     th = np.asarray(theta_in, dtype=float)
@@ -156,20 +242,33 @@ def coating(
             p_of = _isotropic_phase
 
         mu, w = _nodes(nodes, n_b)
-        d = np.diag(2 * math.pi * mu * w)
         d_inv = np.diag(1 / (2 * math.pi * mu * w))
         mu_t = float(mu_s + mu_a)
         tau = mu_t * thickness
         albedo = float(mu_s) / mu_t if mu_t > 0 else 0.0
         r, t = _layer_operators(albedo, tau, p_of, mu, w, m_count)
-        # the Lambertian substrate (mode 0) under the layer
-        r_ls = r.copy()
-        sub_op = (substrate / math.pi) * np.ones((nodes, nodes)) @ d
-        r_ls[0] = r[0] + t[0] @ np.linalg.inv(eye - sub_op @ r[0]) @ sub_op @ t[0]
+        # the substrate under the layer: specular (the same in every mode) and diffuse
+        spec_sub, sub_ops = _substrate(substrate, float(wl), n_b, mu, w, m_count)
+        r_ls = np.array(
+            [
+                r[m]
+                + t[m]
+                @ np.linalg.inv(eye - (np.diag(spec_sub) + sub_ops[m]) @ r[m])
+                @ (np.diag(spec_sub) + sub_ops[m])
+                @ t[m]
+                for m in range(m_count + 1)
+            ]
+        )
         # the interface's internal reflection (total for μ below the critical cosine)
-        gamma = np.diag(fresnel(mu, n_b))
+        r_int = fresnel(mu, n_b)
+        gamma = np.diag(r_int)
+        # the unscattered, specular part: direct beam down, specular substrate, direct beam up
+        delta = np.diag(_specular(mu, tau, mu, spec_sub, substrate, float(wl), n_b))
         kernel = np.array(
-            [r_ls[m] @ np.linalg.inv(eye - gamma @ r_ls[m]) @ d_inv for m in range(m_count + 1)]
+            [
+                (r_ls[m] @ np.linalg.inv(eye - gamma @ r_ls[m]) - delta) @ d_inv
+                for m in range(m_count + 1)
+            ]
         )
         mu_out = np.sqrt(np.clip(1 - (1 - mu_out_air**2) / n_b**2, 0.0, 1.0))
         t_out = 1 - fresnel(mu_out_air, 1 / n_b)
@@ -177,7 +276,9 @@ def coating(
             mu_in_air = math.cos(ti)
             mu_in = math.sqrt(max(1 - (1 - mu_in_air**2) / n_b**2, 0.0))
             t_in = 1 - float(fresnel(mu_in_air, 1 / n_b))
-            coherent[j, li] = float(fresnel(mu_in_air, 1 / n_b))
+            r_top = float(fresnel(mu_in_air, 1 / n_b))
+            spec_in = _specular(np.array([mu_in]), tau, mu, spec_sub, substrate, float(wl), n_b)
+            coherent[j, li] = r_top + (1 - r_top) ** 2 * float(spec_in[0])
             # f^m(μo, μi) at the refracted cosines (linear between the Gauss nodes)
             col = np.array(
                 [
@@ -206,7 +307,7 @@ def coating(
                 {
                     "fraction": fraction,
                     "thickness_mm": thickness,
-                    "substrate": substrate,
+                    "substrate": described,
                     "particles": particles.provenance.get("producer", "") if particles else "",
                     "nodes": nodes,
                     "modes": m_count,

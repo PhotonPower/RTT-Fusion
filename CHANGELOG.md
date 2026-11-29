@@ -6,6 +6,10 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ### Neu
 
+- **Untergründe des Lacks** (Raytatouille Fusion ADR 0011, Stufe M4b): `coating.coating` nimmt als
+  Untergrund eine Albedo, eine glatte Fläche mit n,k (`fresnel_into`: Fresnel aus dem Bindemittel,
+  z. B. Metall unter Klarlack) oder eine undurchsichtige `Bsdf`; was zwischen Deckfläche und
+  spiegelndem Untergrund nicht gestreut wird, bleibt kohärent. Testfälle MT19–MT21.
 - **Lacke aus Partikeln** (Raytatouille Fusion ADR 0011, Stufe M4a): `material.ParticleScatter`
   (Querschnitte und Phasenfunktion, orientierungsgemittelt, unpolarisiert; Datentyp `particles`),
   `material.mie_particle` (Mie-Reihe), `adapters.cliffordbem.particle_scatter` (CliffordBem über

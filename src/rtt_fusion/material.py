@@ -635,6 +635,50 @@ def mie_particle(
     )
 
 
+def birefringent_particle(
+    principal: Any,
+    n_host: float,
+    radius: float,
+    wavelength: Any,
+    n_mu: int = 721,
+) -> ParticleScatter:
+    """A sphere of an anisotropic material (principal indices `principal`: three RefractiveIndex,
+    e.g. (n_o, n_o, n_e) for a uniaxial crystal) of `radius` (mm), averaged over its orientations –
+    approximated by three isotropic Mie spheres, one per principal index, with equal weights:
+    cross sections averaged, phase functions weighted by their scattering.
+
+    Exact for a sphere in the Rayleigh limit (its polarisability tensor is diagonal in the
+    principal frame with the isotropic values, and the orientation average of |α ê|² is the mean of
+    the three); beyond it an estimate that grows worse with the size and the birefringence – the
+    rigorous result comes from hp-FEM (adapters.hpfem.particle_scatter)."""
+    indices = list(principal)
+    if len(indices) != 3:
+        raise ValueError("principal: three refractive indices (n_o, n_o, n_e for uniaxial)")
+    parts = [mie_particle(n, n_host, radius, wavelength, n_mu) for n in indices]
+    sca = np.mean([p.sigma_sca for p in parts], axis=0)
+    ab = np.mean([p.sigma_abs for p in parts], axis=0)
+    phase = (
+        np.sum([p.phase * p.sigma_sca[:, None] for p in parts], axis=0)
+        / (3 * np.maximum(sca, 1e-300))[:, None]
+    )
+    lam = parts[0].wavelength
+    return ParticleScatter(
+        lam,
+        sca,
+        ab,
+        parts[0].mu,
+        phase,
+        4 / 3 * math.pi * radius**3,
+        np.full(lam.size, n_host),
+        provenance=_provenance(
+            "mie.birefringent",
+            radius_mm=radius,
+            n_host=n_host,
+            principal=[[complex(n.at(float(w))).real for w in lam] for n in indices],
+        ),
+    )
+
+
 # ------------------------------------------------------------------------- grids and mixtures
 
 

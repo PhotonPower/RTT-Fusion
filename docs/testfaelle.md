@@ -452,3 +452,22 @@ Gauß-Gewichte), damit schmale Keulen ihren Fluss behalten.
 | MT22 | verlustfreier Lack über weißem Lambert, α = 0,1 / 0,3 / 0,6; über idealem Spiegel, α = 0,2 | alles kommt zurück | 2 · 10⁻³ / 3 · 10⁻³ |
 | MT23 | α = 0,3, streuende Schicht (τ = 0,55, g = 0,6) über Lambert 0,5, θᵢ = 0° und 45° | Monte-Carlo-Photonenlauf mit Mikrofacetten-Sampling (verlustfrei normiert, eigene Tabelle) | Reflexion 0,7–1,2 % (Toleranz 2 %); mittlerer Austrittskosinus 0,001 (0,01) |
 
+### MT24–MT26: doppelbrechende Partikel (R36h)
+
+Näherung: drei isotrope Mie-Kugeln, eine je Hauptbrechzahl (einachsig n_o, n_o, n_e), Querschnitte
+gemittelt, Phasenfunktionen nach Streuung gewichtet. Rigoros: hp-FEM (Nédélec-Elemente auf
+`box_with_ball`, Box-PML, Streufeld-Formulierung), eine Faktorisierung je Wellenlänge, Orientierungen
+als Einfallsrichtungen einer Lebedev-Regel (beide Polarisationen), Fernfeld nach Stratton–Chu,
+σ_ext aus dem optischen Theorem. Ein gut aufgelöster Lauf braucht einige 10⁵ Unbekannte je
+Wellenlänge: ein Job für einen Server (`write_job`, Skript mit dem Quelltext von
+`_solve_wavelength`, `particle_from_runs`).
+
+| Fall | Größe | Sollwert | Ergebnis |
+| --- | --- | --- | --- |
+| MT24 | isotroper Kristall (drei gleiche Brechzahlen) | `mie_particle` | 10⁻¹² |
+| MT24 | einachsige Kugel 2 nm (x ≈ 0,034), n_o = 2 + 0,02i, n_e = 2,6 + 0,05i | Rayleigh, geschlossen: σ = (8π/3) k⁴ a⁶ ⟨\|β\|²⟩, σ_abs = 4π k a³ ⟨Im β⟩, p = 3/(16π)(1 + μ²) | 3 · 10⁻³ |
+| MT25 | Lebedev-Regeln 6 / 14 / 26 | Kugelmittel aller Monome bis Grad 3 / 5 / 7 | 10⁻¹⁴ |
+| MT25 | Job: Tensor im Partikelsystem (symmetrisch, Eigenwerte n_i²), Skript übersetzbar, Ergebnisse zurück (σ_abs = σ_ext − σ_sca, Phasenfunktion), fremder Fingerabdruck abgewiesen | – | exakt |
+| MT26 | hp-FEM (RTT_HEAVY=1, Server): Kugel n = 2, ka = 2, zwei Zellen je Radius, p = 3, 6 Orientierungen | Mie | Toleranz σ_sca 1 %, g 0,01 – Server-Lauf steht aus |
+| MT26 | hp-FEM (RTT_HEAVY=1, Server): einachsige Kugel ka ≈ 0,5, 26 Orientierungen | Näherung (im Rayleigh-Grenzfall exakt) | Toleranz σ_sca 3 %, σ_abs 5 % – Server-Lauf steht aus |
+

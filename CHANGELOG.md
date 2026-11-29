@@ -6,6 +6,10 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ### Neu
 
+- **Doppelbrechende Partikel** (Raytatouille Fusion ADR 0011, Stufe M4b):
+  `material.birefringent_particle` (drei Mie-Kugeln, im Rayleigh-Grenzfall exakt) und
+  `adapters.hpfem_particle` (hp-FEM, über Orientierungen gemittelt; Server-Job mit `write_job` /
+  `particle_from_runs`). CI: hp-FEM 0.6.1. Testfälle MT24–MT26.
 - **Raue Lackoberfläche** (Raytatouille Fusion ADR 0011, Stufe M4b): `coating.coating(…,
   roughness=α)` – GGX-Mikrofacetten an der Oberfläche, verlustfrei (`ggx_interface`,
   `interface_flux`); seidenmatte und matte Lacke. Testfälle MT22–MT23.

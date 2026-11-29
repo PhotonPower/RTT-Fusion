@@ -59,7 +59,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: wheelhouse
-          key: modules-v1-${{ matrix.os }}-py${{ matrix.python }}-${{ hashFiles('requirements-modules.txt', 'constraints-modules.txt') }}
+          key: modules-v2-${{ matrix.os }}-py${{ matrix.python }}-${{ hashFiles('requirements-modules.txt', 'constraints-modules.txt') }}
       - name: build bwpm
         if: steps.wheels.outputs.cache-hit != 'true'
         run: pip wheel --no-deps -w wheelhouse "bwpm @ git+https://github.com/PhotonPower/BWPM.git@ef2de941d226d364db000a977963b0eba24aea44"
@@ -77,7 +77,7 @@ jobs:
         run: pip wheel --no-deps -w wheelhouse "cliffordbem @ git+https://github.com/PhotonPower/CliffordBem.git@41e64e627b82f96766c7cfe4f7d663864a5e5cfe"
       - name: build hpfem
         if: steps.wheels.outputs.cache-hit != 'true'
-        run: pip wheel --no-deps -w wheelhouse "hpfem @ git+https://github.com/PhotonPower/hp-FEM.git@dce07d5d5cc52681715044310c03a10c088d20e7"
+        run: pip wheel --no-deps -w wheelhouse "hpfem @ git+https://github.com/PhotonPower/hp-FEM.git@c95877fd6293ac5c91c201377fcb7cdd300065a7"
       - name: build specklebem
         # SpeckleBem (4f04efe) does not build with pybind11 3.x, and CMake finds the pybind11 of
         # this environment even under build isolation: build it without isolation against

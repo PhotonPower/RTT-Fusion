@@ -4,6 +4,8 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-29
+
 ### Neu
 
 - **Doppelbrechende Partikel** (Raytatouille Fusion ADR 0011, Stufe M4b):
@@ -56,6 +58,17 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
   dieser Anteil des stärksten durch denselben Block (schwache Beugungsordnungen). Für CAD: *Trace
   rays*, wo ein Zweig durch Gitterblöcke führt – bisher endeten die Strahlen dort vor dem ersten
   Gitter (ein „(aim)“-Stück des Raytatouille-Systems).
+- **Aktuatoren (`fusion.actuator`)**: ein Wert für einen Tisch des Aufbaus – Verschiebetisch unter
+  einem Belichtungskopf, Drehhalter, Fokusantrieb. Der Wert setzt einen freien Parameter des
+  Raytatouille-Systems (`parameter`, innerhalb `min`/`max` seiner Zeile) und verschiebt die Blöcke,
+  die der Tisch trägt (`moves`: „Block.Komponente“ oder „Block.Komponente*Faktor“, dx dy dz in mm,
+  rx ry rz in rad oder mit `unit` „deg“ in Grad), um Faktor·(Wert − `zero`) als ihren Lage-Offset
+  `pose_by_<Aktuator>`. Ein getragener Block, der ein Raytatouille-Element ersetzt hat, behält
+  seine eigene Lage (`keep_pose`), sodass die Bewegung nur einmal zählt. Damit rechnen der Prozess
+  der Engine und ein Anbieter hinter dem JSON-Kanal gleich. Der Executor wendet die Aktuatoren vor
+  jedem Lauf an. Ein Meta-Block treibt einen Aktuator über dessen Eingang `drive` und setzt ihn
+  danach zurück. Unbekannte Parameter oder Blöcke, ein Ausdrucksparameter oder ein Wert außerhalb
+  des Bereichs sind `exec.param`. REFERENCE.md 2.12.
 
 ### Geändert
 
@@ -76,23 +89,6 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
   feinen Streifen: 0,031 W statt 0,008 W (Kontrast 0,96); verschobener Kopf: Kontrast 0,993 statt
   0,986, gedreht 0,999 statt 0,962. Stichproben an den Faltlinien bleiben draußen (dort trägt die
   geometrische Amplitude nicht); bei starker Faltung bleibt das Ergebnis eine Näherung.
-
-### Hinzugefügt
-
-- **Aktuatoren (`fusion.actuator`)**: ein Wert für einen Tisch des Aufbaus – Verschiebetisch unter
-  einem Belichtungskopf, Drehhalter, Fokusantrieb. Der Wert setzt einen freien Parameter des
-  Raytatouille-Systems (`parameter`, innerhalb `min`/`max` seiner Zeile) und verschiebt die Blöcke,
-  die der Tisch trägt (`moves`: „Block.Komponente“ oder „Block.Komponente*Faktor“, dx dy dz in mm,
-  rx ry rz in rad oder mit `unit` „deg“ in Grad), um Faktor·(Wert − `zero`) als ihren Lage-Offset
-  `pose_by_<Aktuator>`. Ein getragener Block, der ein Raytatouille-Element ersetzt hat, behält
-  seine eigene Lage (`keep_pose`), sodass die Bewegung nur einmal zählt. Damit rechnen der Prozess
-  der Engine und ein Anbieter hinter dem JSON-Kanal gleich. Der Executor wendet die Aktuatoren vor
-  jedem Lauf an. Ein Meta-Block treibt einen Aktuator über dessen Eingang `drive` und setzt ihn
-  danach zurück. Unbekannte Parameter oder Blöcke, ein Ausdrucksparameter oder ein Wert außerhalb
-  des Bereichs sind `exec.param`. REFERENCE.md 2.12.
-
-### Behoben
-
 - **Kamera bei verschobenem Kopf endete nicht** (#135, Fall 1): Die Krümmungsanpassung von
   Fieldtracing 0.2.x (`fit_curvature`) löst ein lineares Programm auf einer wachsenden Teilmenge
   der Abtastpunkte. HiGHS löst auf etwa 1e-7 genau, die Schleife verlangt 1e-9. Liegen alle

@@ -427,6 +427,7 @@ die Energiebilanz zwischen 0,989 und 1,055 (16–48 Knoten), geteilt liegt sie b
 | --- | --- | --- | --- |
 | MT19 | Lambert-Untergrund 0,6 als BSDF-Tabelle | = Albedo 0,6 als Zahl | 10⁻⁹ |
 | MT20 | klares Bindemittel n = 1,5 (k = 0 und 2 · 10⁻⁵) über poliertem Silber 0,12 + 3,3i, θᵢ = 0° und 45° | R₁ + (1 − R₁)² Rₛ a/(1 − R₁ Rₛ a), a = exp(−2 μ_a d/cos θ_t) (inkohärente Mehrfachreflexion, geschlossen) | 10⁻⁹; diffus < 10⁻⁶ |
+| MT21 | Klarlack ohne Partikel über einer roten Lambert-Tabelle (450, 550, 650 nm) | Wellenlängen des Untergrunds; je Wellenlänge = Albedo als Zahl | 10⁻⁹ |
 | MT21 | verlustfreie Schicht über einem idealen Spiegel (Tabelle mit R = 1) | R + gestreut = 1 | 3 · 10⁻³ |
 | MT21 | Schicht τ = 0,55 über Silber: alles austretende Licht (gestreut oder nicht) | Monte-Carlo-Photonenlauf (Spiegelung am Metall mit dessen Fresnel-Reflexionsgrad) | 2 %; kohärenter Anteil jenseits der Deckfläche > 0,1 |
 

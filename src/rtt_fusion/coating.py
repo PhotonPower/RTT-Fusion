@@ -194,7 +194,8 @@ def coating(
     modes: int | None = None,
     sub: int = 3,
 ) -> mt.Bsdf:
-    """The BSDF of the coating at the particles' wavelengths (or 0.55 µm without particles):
+    """The BSDF of the coating at the particles' wavelengths (without particles: a BSDF
+    substrate's, else 0.55 µm):
     binder `binder`, volume fraction `fraction` of `particles`, `thickness` (mm) on a substrate –
     a Lambertian albedo, a smooth surface of a RefractiveIndex (e.g. a metal: Fresnel from the
     binder) or an opaque Bsdf. Opaque: what is not reflected is absorbed.
@@ -212,7 +213,13 @@ def coating(
             raise ValueError("the substrate albedo must lie in [0, 1]")
     if not 0 <= fraction < 1 or thickness < 0:
         raise ValueError("fraction in [0, 1), thickness ≥ 0 and substrate albedo in [0, 1]")
-    lam = particles.wavelength if particles is not None else np.array([0.55])
+    # the particles' wavelengths, else a BSDF substrate's (its colour), else 0.55 µm
+    if particles is not None:
+        lam = particles.wavelength
+    elif isinstance(substrate, mt.Bsdf):
+        lam = np.asarray(substrate.wavelength, dtype=float)
+    else:
+        lam = np.array([0.55])
     th = np.asarray(theta_in, dtype=float)
     te, pe = np.asarray(theta_edges, dtype=float), np.asarray(phi_edges, dtype=float)
     m_count = nodes if modes is None else modes

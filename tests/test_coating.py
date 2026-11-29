@@ -320,3 +320,22 @@ def test_coating_over_silver_against_a_monte_carlo_walk(theta_deg: float) -> Non
     leaves = b.reflectance[j, 0] - r_top + b.scattered_reflectance()[j, 0]
     assert leaves == pytest.approx(total, rel=0.02), (leaves, total)
     assert b.reflectance[j, 0] - r_top > 0.1  # a clear share stays specular
+
+
+def test_a_clear_coat_keeps_the_colours_of_its_substrate() -> None:
+    binder = mt.RefractiveIndex(np.array([0.55]), np.array([1.5]), np.array([0.0]))
+    red = mt.lambert(
+        mt.Spectrum(np.array([0.45, 0.55, 0.65]), np.array([0.1, 0.2, 0.8])),
+        [0.45, 0.55, 0.65],
+        np.deg2rad(np.arange(0.0, 90.0, 5.0)),
+        THETA_EDGES,
+        PHI_EDGES,
+    )
+    b = ct.coating(binder, None, 0.0, 0.02, red, THETA_IN, THETA_EDGES, PHI_EDGES)
+    assert list(b.wavelength) == [0.45, 0.55, 0.65]
+    diffuse = b.scattered_reflectance()[0]
+    assert diffuse[0] < diffuse[1] < diffuse[2]
+    # wavelength by wavelength the same as the coating over the albedo as a number
+    for li, rho in enumerate([0.1, 0.2, 0.8]):
+        plain = ct.coating(binder, None, 0.0, 0.02, rho, THETA_IN, THETA_EDGES, PHI_EDGES)
+        assert diffuse[li] == pytest.approx(plain.scattered_reflectance()[0, 0], rel=1e-9)

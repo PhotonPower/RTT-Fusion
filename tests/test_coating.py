@@ -108,6 +108,7 @@ def monte_carlo(
     rho: float,
     photons: int = 200_000,
     seed: int = 4,
+    metal: complex | None = None,
 ) -> tuple[float, FloatArray]:
     """Diffusely reflected power (the coherent Fresnel part not included) and the escaping
     directions' cosines in vacuum, with their weights."""
@@ -130,14 +131,23 @@ def monte_carlo(
         down = z_new > d
         up = z_new < 0
         inside = ~down & ~up
-        # substrate: Lambertian, weight ρ
+        # substrate: Lambertian, weight ρ – or a polished metal: mirrored, weight its Fresnel
+        # reflectance from the binder
         k = idx[down]
         z[k] = d
-        w[k] *= rho
-        cos_l = np.sqrt(rng.random(k.size))
-        phi = 2 * math.pi * rng.random(k.size)
-        s = np.sqrt(1 - cos_l**2)
-        u[k] = np.stack([s * np.cos(phi), s * np.sin(phi), -cos_l], axis=1)
+        if metal is None:
+            w[k] *= rho
+            cos_l = np.sqrt(rng.random(k.size))
+            phi = 2 * math.pi * rng.random(k.size)
+            s = np.sqrt(1 - cos_l**2)
+            u[k] = np.stack([s * np.cos(phi), s * np.sin(phi), -cos_l], axis=1)
+        else:
+            c_in = u[k, 2]
+            ctm = np.sqrt(1 - (n / metal) ** 2 * (1 - c_in**2) + 0j)
+            rs = (n * c_in - metal * ctm) / (n * c_in + metal * ctm)
+            rp = (metal * c_in - n * ctm) / (metal * c_in + n * ctm)
+            w[k] *= 0.5 * (np.abs(rs) ** 2 + np.abs(rp) ** 2)
+            u[k, 2] = -u[k, 2]
         # top: part escapes, part is reflected back (total internal reflection included)
         k = idx[up]
         z[k] = 0.0
@@ -235,3 +245,97 @@ def test_a_lossless_cliffordbem_particle_absorbs_nothing() -> None:
         cbem.particle_mesh("sphere", 0.12, level=2), clear, 1.5, [0.55], 1, 24, 6
     )
     assert coarse.sigma_abs[0] == 0.0 and coarse.sigma_sca[0] > 0
+
+
+def test_a_lambertian_table_substrate_equals_the_albedo() -> None:
+    binder = mt.RefractiveIndex(np.array([0.55]), np.array([1.5]), np.array([0.0]))
+    table = mt.lambert(0.6, [0.55], np.deg2rad(np.arange(0.0, 90.0, 5.0)), THETA_EDGES, PHI_EDGES)
+    a = ct.coating(binder, hg(0.6, 20.0, 2.0), 0.1, 0.3, 0.6, THETA_IN, THETA_EDGES, PHI_EDGES)
+    b = ct.coating(binder, hg(0.6, 20.0, 2.0), 0.1, 0.3, table, THETA_IN, THETA_EDGES, PHI_EDGES)
+    assert b.scattered_reflectance()[:, 0] == pytest.approx(
+        a.scattered_reflectance()[:, 0], rel=1e-9
+    )
+    assert b.reflectance[:, 0] == pytest.approx(a.reflectance[:, 0], rel=1e-12)
+
+
+@pytest.mark.parametrize("k_binder", [0.0, 2e-5])
+def test_clear_binder_over_polished_silver(k_binder: float) -> None:
+    """Incoherent multiple reflections between the top surface and the metal, through a binder that
+    absorbs a little: R = R₁ + (1 − R₁)² R_s a / (1 − R₁ R_s a), a = exp(−2 μ_a d / cos θ_t)."""
+    n, d = 1.5, 0.05
+    binder = mt.RefractiveIndex(np.array([0.55]), np.array([n]), np.array([k_binder]))
+    silver = mt.RefractiveIndex(np.array([0.55]), np.array([0.12]), np.array([3.3]))
+    b = ct.coating(binder, None, 0.0, d, silver, THETA_IN, THETA_EDGES, PHI_EDGES)
+    for j, theta in enumerate(THETA_IN):
+        c = math.cos(theta)
+        ct_ = math.sqrt(1 - (math.sin(theta) / n) ** 2)
+        rs1 = (c - n * ct_) / (c + n * ct_)
+        rp1 = (n * c - ct_) / (n * c + ct_)
+        r1 = 0.5 * (rs1**2 + rp1**2)
+        m = complex(0.12, 3.3)
+        ctm = np.sqrt(1 - (n / m) ** 2 * (1 - ct_**2) + 0j)
+        rs = (n * ct_ - m * ctm) / (n * ct_ + m * ctm)
+        rp = (m * ct_ - n * ctm) / (m * ct_ + n * ctm)
+        r_s = 0.5 * (abs(rs) ** 2 + abs(rp) ** 2)
+        a = math.exp(-2 * 4 * math.pi * k_binder / 0.55e-3 * d / ct_)
+        expected = r1 + (1 - r1) ** 2 * r_s * a / (1 - r1 * r_s * a)
+        assert b.reflectance[j, 0] == pytest.approx(expected, rel=1e-9)
+    assert b.scattered_reflectance().max() < 1e-6  # nothing scatters: all of it stays specular
+    b.check()
+
+
+def test_a_lossless_coating_over_a_perfect_mirror_returns_everything() -> None:
+    binder = mt.RefractiveIndex(np.array([0.55]), np.array([1.5]), np.array([0.0]))
+    mirror = mt.Bsdf(
+        np.array([0.55]),
+        np.deg2rad(np.arange(0.0, 90.0, 5.0)),
+        THETA_EDGES,
+        PHI_EDGES,
+        np.ones((18, 1)),
+        np.zeros((18, 1)),
+        np.zeros((18, 1)),
+    )
+    b = ct.coating(binder, hg(0.6, 20.0, 0.0), 0.1, 0.2, mirror, THETA_IN, THETA_EDGES, PHI_EDGES)
+    total = b.reflectance[:, 0] + b.scattered_reflectance()[:, 0]
+    assert total == pytest.approx([1.0, 1.0], abs=0.003)
+    assert np.all(b.reflectance[:, 0] > 0.04)  # some light passes the layer unscattered and back
+
+
+@pytest.mark.parametrize("theta_deg", [0.0, 45.0])
+def test_coating_over_silver_against_a_monte_carlo_walk(theta_deg: float) -> None:
+    """All light that leaves (scattered or not) = the coherent part beyond the top surface's own
+    reflection plus the diffuse part; the walk mirrors at the metal with its Fresnel reflectance."""
+    n, g, d = 1.5, 0.6, 0.5
+    mu_s, mu_a = 1.0, 0.1  # τ = 0.55: much light passes unscattered
+    binder = mt.RefractiveIndex(np.array([0.55]), np.array([n]), np.array([0.0]))
+    silver = mt.RefractiveIndex(np.array([0.55]), np.array([0.12]), np.array([3.3]))
+    b = ct.coating(
+        binder, hg(g, mu_s / 0.1, mu_a / 0.1), 0.1, d, silver, THETA_IN, THETA_EDGES, PHI_EDGES
+    )
+    j = list(np.rad2deg(THETA_IN)).index(theta_deg)
+    total, _ = monte_carlo(
+        math.radians(theta_deg), n, mu_s, mu_a, g, d, 0.0, metal=complex(0.12, 3.3)
+    )
+    r_top = float(ct.fresnel(np.array([math.cos(math.radians(theta_deg))]), 1 / n)[0])
+    leaves = b.reflectance[j, 0] - r_top + b.scattered_reflectance()[j, 0]
+    assert leaves == pytest.approx(total, rel=0.02), (leaves, total)
+    assert b.reflectance[j, 0] - r_top > 0.1  # a clear share stays specular
+
+
+def test_a_clear_coat_keeps_the_colours_of_its_substrate() -> None:
+    binder = mt.RefractiveIndex(np.array([0.55]), np.array([1.5]), np.array([0.0]))
+    red = mt.lambert(
+        mt.Spectrum(np.array([0.45, 0.55, 0.65]), np.array([0.1, 0.2, 0.8])),
+        [0.45, 0.55, 0.65],
+        np.deg2rad(np.arange(0.0, 90.0, 5.0)),
+        THETA_EDGES,
+        PHI_EDGES,
+    )
+    b = ct.coating(binder, None, 0.0, 0.02, red, THETA_IN, THETA_EDGES, PHI_EDGES)
+    assert list(b.wavelength) == [0.45, 0.55, 0.65]
+    diffuse = b.scattered_reflectance()[0]
+    assert diffuse[0] < diffuse[1] < diffuse[2]
+    # wavelength by wavelength the same as the coating over the albedo as a number
+    for li, rho in enumerate([0.1, 0.2, 0.8]):
+        plain = ct.coating(binder, None, 0.0, 0.02, rho, THETA_IN, THETA_EDGES, PHI_EDGES)
+        assert diffuse[li] == pytest.approx(plain.scattered_reflectance()[0, 0], rel=1e-9)

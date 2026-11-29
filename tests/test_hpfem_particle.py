@@ -65,7 +65,7 @@ def test_the_job_carries_the_tensor_in_the_particle_frame(tmp_path: Path) -> Non
     assert d["format"] == hp.JOB_FORMAT and d["fingerprint"] == job.fingerprint()
     eps = np.array(d["cases"][0]["eps_re"]) + 1j * np.array(d["cases"][0]["eps_im"])
     assert np.allclose(eps, eps.T)  # symmetric
-    assert sorted(np.linalg.eigvals(eps).real) == pytest.approx(
+    assert list(np.sort(np.linalg.eigvals(eps).real)) == pytest.approx(
         sorted([1.66**2, 1.66**2, (1.49 + 0.001j).real ** 2 - 0.001**2]), rel=1e-9
     )
     assert [c["lossless"] for c in d["cases"]] == [False, False]

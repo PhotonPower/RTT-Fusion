@@ -4,6 +4,13 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ## [Unreleased]
 
+### Dokumentation
+
+- **Konzept Plugin für KL-Interferometrie** (Entwurf zur Entscheidung): Weißlicht-Interferometer
+  zur Topografiemessung als eigenes Plugin – Blöcke für die Auswertung der Korrelogramme, Aktionen
+  für Aufbau, Spektrum, Topografie und Scanplanung, Lücken im Unterbau, Stufen K0–K5 und
+  Referenzfälle (`docs/konzept-plugin-kl-interferometrie.md`).
+
 ## [0.6.1] - 2026-11-30
 
 ### Behoben

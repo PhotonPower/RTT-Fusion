@@ -78,7 +78,9 @@ Parameter von `kli.height_map`:
   nicht in jeder z-Stellung voll beleuchtet sind (Vorgabe 0,05)
 - `magnification` (mit Vorzeichen: negativ für ein umgekehrtes Bild), `flip_x`: Umrechnung
   Kamera → Probe
-- `sign`: Höhe als Pfeilhöhe der Probe (h = −z der Nullstellung, Vorgabe) oder entlang des Scans
+- `sign`: Höhe zum Licht hin (−Pfeilhöhe, also +z der Nullstellung, Vorgabe – bei den Spiegeln von
+  Raytatouille zeigt die z-Achse mit dem einfallenden Licht, eine Kuppe zum Objektiv hat negative
+  Pfeilhöhe, wie im Beispiel) oder die Pfeilhöhe selbst
 
 Ein Block `kli.spectrum` folgt erst mit V4 (Dateneingang der Quelle); bis dahin setzt die Aktion
 „Spektrum setzen" Stützstellen und Gewichte direkt in die Quelle.

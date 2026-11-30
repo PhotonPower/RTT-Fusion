@@ -144,7 +144,10 @@ fusion paths, diagnostics, cost). `Executor.check()` plans before every run (`Ex
   key, intensities across keys. Diffraction orders keep the key of the incident bundle.
 - `optics.collimated_source`: one bundle per field angle × wavelength (polarisation from the
   param). `rtt.source` (unpolarised Raytatouille source): two orthogonal polarisations = two
-  groups with half the power.
+  groups with half the power. Each field point × wavelength carries the power factor
+  w_λ·w_field of the system (`wavelengths[].weight`, `fields.points[].weight`, ≥ 0, default 1;
+  absolute, not normalised – a spectrum or a weighted extended source; amplitude × √(w_λ·w_field),
+  for R and H, whole paths and node-wise); a group of weight 0 is not traced (#155).
 - Splitters split into channels and combine coherently per group; a detector sums amplitudes of
   all bundles of one key, then intensities.
 - Branches name the way (`Branch(name, steps)`); a step through a group names the inner branch as
@@ -1029,7 +1032,7 @@ domain: Sequential surfaces of a Raytatouille system (e.g. an objective).
 - param `drive` number = 0.0 [mm] – shift along the surface normal (set by a phase shifter's drive)
 
 ### rtt.source
-source: Field points, wavelengths, polarisation of a system (coherence groups).
+source: Field points, wavelengths, polarisation of a system (coherence groups); each group with the power factor w_λ·w_field of the system's weights.
 - needs: raytatouille; evaluators in `rtt_fusion.graph.backend_rtt.EVALUATORS`, not in `workflow.registry()` (section 2.9); native: R
 - sockets: `out` out light:GHPRS
 - ports: out(·→out)

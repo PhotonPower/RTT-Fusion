@@ -11,7 +11,10 @@ Rays: `rt.trace.make_rays` with a hexapolar pupil; for paths that it cannot aim 
 and tilted paths) start rays on the same grid over the stop opening – or, without a stop, over the
 entrance pupil diameter (`aperture.type = "epd"`) in front of the first surface – parallel along
 the field angles. Amplitude √weight (Raytatouille's power-normalised weight), phase k₀·OPL with
-Raytatouille's OPL (vacuum-equivalent).
+Raytatouille's OPL (vacuum-equivalent). Each coherence group (field point × wavelength) carries
+the power factor w_λ·w_field of the system (`wavelengths[].weight`, `fields.points[].weight`,
+default 1; absolute, not normalised – #155): its amplitude is multiplied by √(w_λ·w_field), a
+group of weight 0 is not traced.
 
 Fields (R18b): if the plan gives the link into the detector the representation H, the rays are
 taken right after the last surface before the detector (recorded path, with Raytatouille's
@@ -369,6 +372,27 @@ def _compiled(ctx: Context) -> Any:
     return cache[key]
 
 
+def _group_weights(ctx: Context, compiled: Any) -> Any:
+    """Power factor of every coherence group, [field, wavelength]: the weight of the wavelength
+    (`wavelengths[].weight`, from the compiled system) times that of the field point
+    (`fields.points[].weight`); both ≥ 0, default 1 (#155)."""
+    wl_weights = [float(w) for w in getattr(compiled, "wavelength_weights", ())]
+    n_wl = len(compiled.wavelengths_um)
+    wl_weights = (wl_weights + [1.0] * n_wl)[:n_wl]
+    points = _system_json(ctx).get("fields", {}).get("points") or []
+    field_weights = [
+        float((points[f] if f < len(points) else {}).get("weight", 1.0))
+        for f in range(compiled.field_count)
+    ]
+    return np.clip(np.outer(field_weights, wl_weights), 0.0, None)
+
+
+def _weighted(apod: Any, weight: float) -> Any:
+    """The apodisation times the group's amplitude factor √weight (unchanged for weight 1, so a
+    system without weights computes bit for bit as before)."""
+    return apod if weight == 1.0 else apod * np.sqrt(weight)
+
+
 def _start_rays(
     ctx: Context,
     compiled: Any,
@@ -528,16 +552,31 @@ def detector(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) -> A
         if path not in live:
             ctx.log.append(f"{node.id}: path {path} left out (muted block on it)")
 
+    weights = _group_weights(ctx, compiled)
+
     def one(path: str, field: int, wl: int, fields_wanted: bool) -> Any:
         return _path_light(
-            ctx, node, compiled, layouts, path, field, wl, rings, waist, fields_wanted
+            ctx,
+            node,
+            compiled,
+            layouts,
+            path,
+            field,
+            wl,
+            rings,
+            waist,
+            fields_wanted,
+            float(weights[field, wl]),
         )
 
     planned = _input_representation(ctx, node)
     fields_wanted = planned in ("H", "S")
-    if not fields_wanted and _auto_fields(ctx, node):
-        middle = len(compiled.wavelengths_um) // 2
-        probe = [f for p in live for f in one(p, 0, middle, True)[1]]
+    if not fields_wanted and _auto_fields(ctx, node) and weights.any():
+        # probe with a group that carries light: the middle wavelength of the first such field
+        field0 = int(np.flatnonzero(weights.any(axis=1))[0])
+        lit = np.flatnonzero(weights[field0] > 0)
+        middle = int(lit[np.argmin(np.abs(lit - len(compiled.wavelengths_um) // 2))])
+        probe = [f for p in live for f in one(p, field0, middle, True)[1]]
         fields_wanted = _near_focus(ctx, node, compiled, probe)
     bundles: list[RayBundle] = []
     fields: list[FieldBundle] = []
@@ -553,6 +592,8 @@ def detector(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) -> A
                     f"λ {wl + 1}/{len(compiled.wavelengths_um)}",
                 )
                 step += 1
+                if weights[field, wl] <= 0:
+                    continue  # weight 0: the group is not traced
                 rays, waves = one(path, field, wl, fields_wanted)
                 bundles += rays
                 fields += waves
@@ -572,9 +613,11 @@ def _path_light(
     rings: int,
     waist: float,
     fields_wanted: bool,
+    group_weight: float = 1.0,
 ) -> tuple[list[RayBundle], list[FieldBundle]]:
     """The light of one path, field point and wavelength at the detector: ray bundles on its
-    surface (R) or fields after the last surface before it (H)."""
+    surface (R) or fields after the last surface before it (H); `group_weight`: the group's
+    power factor (#155)."""
     import raytatouille as rt
 
     foreign = [
@@ -583,7 +626,7 @@ def _path_light(
         if b in ctx.graph.nodes and not ctx.graph.nodes[b].type_id.startswith("rtt.")
     ]
     if foreign:
-        out = _split_path(ctx, node, path, foreign, field, wl, fields_wanted)
+        out = _split_path(ctx, node, path, foreign, field, wl, fields_wanted, group_weight)
         return ([], out) if fields_wanted else (out, [])
     rays = (
         _edge_refined(ctx, compiled, path, rings, field, wl)
@@ -592,6 +635,7 @@ def _path_light(
     )
     pupil = np.stack([np.asarray(rays.pupil_x), np.asarray(rays.pupil_y)], -1).copy()
     apod = np.exp(-np.sum(pupil * pupil, axis=1) / waist**2) if waist > 0 else np.ones(len(pupil))
+    apod = _weighted(apod, group_weight)
     _, rec = rt.trace.trace(
         compiled,
         rays,
@@ -807,11 +851,13 @@ def _split_path(
     field: int,
     wl: int,
     fields_wanted: bool,
+    group_weight: float = 1.0,
 ) -> list[Any]:
     """A path with a non-Raytatouille block (e.g. a grating as the sample): Raytatouille traces up
     to it, the block's evaluator acts on the rays, Raytatouille traces each of its outputs on.
     Two orthogonal input polarisations (unpolarised source). Returns ray bundles at the detector
-    (R) or fields after the last surface before it (H)."""
+    (R) or fields after the last surface before it (H). `group_weight`: the group's power factor
+    (#155)."""
     import raytatouille as rt
 
     if len(set(foreign)) != 1:
@@ -863,6 +909,7 @@ def _split_path(
     rays = _start_rays(ctx, compiled, path, rings, field, wl)
     pupil = np.stack([np.asarray(rays.pupil_x), np.asarray(rays.pupil_y)], -1).copy()
     apod = np.exp(-np.sum(pupil * pupil, axis=1) / waist**2) if waist > 0 else np.ones(len(pupil))
+    apod = _weighted(apod, group_weight)
     _, rec_a = rt.trace.trace(
         compiled,
         rays,
@@ -1585,6 +1632,7 @@ def _source_nodes(ctx: Context, node: Node, socket: str, inputs: dict[str, Any])
     muted = {n.id for n in ctx.graph.nodes.values() if n.muted}
     rings = int(ctx.shared.get("rings", 30))
     waist = float(ctx.shared.get("gaussian_waist", 0.0) or 0.0)
+    weights = _group_weights(ctx, compiled)
     out: list[RayBundle] = []
     for name, blocks in ctx.graph.meta.get("paths", {}).items():
         if not blocks or socket != f"to_{_base_id(blocks[0])}":
@@ -1599,6 +1647,8 @@ def _source_nodes(ctx: Context, node: Node, socket: str, inputs: dict[str, Any])
             )
         for field in range(compiled.field_count):
             for wl in range(len(compiled.wavelengths_um)):
+                if weights[field, wl] <= 0:
+                    continue  # weight 0: the group is not started
                 rays = _start_rays(ctx, compiled, aim, rings, field, wl)
                 pupil = np.stack([np.asarray(rays.pupil_x), np.asarray(rays.pupil_y)], -1).copy()
                 apod = (
@@ -1606,6 +1656,7 @@ def _source_nodes(ctx: Context, node: Node, socket: str, inputs: dict[str, Any])
                     if waist > 0
                     else np.ones(len(pupil))
                 )
+                apod = _weighted(apod, float(weights[field, wl]))
                 position = np.stack(
                     [np.asarray(rays.pos_x), np.asarray(rays.pos_y), np.asarray(rays.pos_z)], -1
                 ).copy()

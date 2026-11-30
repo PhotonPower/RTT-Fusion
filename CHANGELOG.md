@@ -4,6 +4,15 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ## [Unreleased]
 
+### Behoben
+
+- **Gewichte der Wellenlängen und Feldpunkte** eines Raytatouille-Systems
+  (`wavelengths[].weight`, `fields.points[].weight`) wirken jetzt auf die Leistung der
+  Kohärenzgruppen von `rtt.source` – Faktor w_λ·w_Feld auf die Leistung, für R und H, ganze Pfade
+  und knotenweise; eine Gruppe mit Gewicht 0 wird nicht gerechnet. Ohne Gewichte rechnet ein
+  System bitgleich wie bisher. Damit lässt sich ein Spektrum (Weißlicht, LED) oder eine gewichtete
+  ausgedehnte Quelle direkt im System angeben (#155). Testfälle W102–W104.
+
 ## [0.6.0] - 2026-11-29
 
 ### Neu

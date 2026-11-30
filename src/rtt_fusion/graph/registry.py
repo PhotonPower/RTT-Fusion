@@ -152,7 +152,8 @@ def builtin_registry() -> NodeTypeRegistry:
                 # without the files
                 ParamSpec("rtt_catalog_data", "data", [], description="glass catalogues (stored)"),
             ),
-            description="Field points, wavelengths, polarisation of a system (coherence groups)",
+            description="Field points, wavelengths, polarisation of a system (coherence groups); "
+            "each group with the power factor w_λ·w_field of the system's weights",
         )
     )
     r.add(

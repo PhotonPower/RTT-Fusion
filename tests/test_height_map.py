@@ -40,6 +40,7 @@ def test_height_map_is_a_data_type_with_a_display() -> None:
     reg = builtin_registry()
     display.register(reg)
     t = reg.get("display.height_map")
+    assert t is not None
     assert [s.name for s in t.sockets] == ["in", "view"]
     assert t.sockets[0].accepts == frozenset({"height_map"})
 

@@ -4,6 +4,8 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-11-30
+
 ### Behoben
 
 - **Gewichte der Wellenlängen und Feldpunkte** eines Raytatouille-Systems

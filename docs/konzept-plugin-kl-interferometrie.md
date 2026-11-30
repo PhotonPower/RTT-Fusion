@@ -158,6 +158,7 @@ Roadmap). Die Referenzfälle a–f bekommen ihre Nummern mit den Tests.
 | **KLI-3** | Phasenauswertung (`phase`, `envelope_phase`), „Spektrum setzen"; Phasensprung bei der Reflexion | e |
 | **KLI-4** | Wellenoptische Proben: `fg.grating` als Probe, Felder an der Kamera; Kanteneffekte | f |
 | **KLI-5** | Michelson und Mirau, Kameramodell (Rauschen, Bittiefe), Scanfehler über `meta.replicates`, Messdaten eines realen Geräts (Bildstapel aus Datei) | je Baustein |
+| **KLI-U** | Messunsicherheit über das Feld: `kli.uncertainty` (Monte Carlo von Kamera, Scan, Quelle auf dem Bildstapel), `kli.sensitivity` (optische Toleranzen als Sweep um den Scan, W108), Aktionen „Add uncertainty“ und „Compute sensitivities“ | Kamerarauschen gegen die Cramér-Rao-Schranke; Jitter linear; Sensitivität eines bekannten Gradienten; Kippung des Referenzspiegels: ∂h/∂α = Abstand von der Achse |
 
 Referenzfälle:
 
@@ -173,6 +174,23 @@ Referenzfälle:
   nur mit ihm.
 - **f Stufe:** Lamellengitter bekannter Tiefe als Probe, streng gerechnet; erwartet werden
   Überschwinger an den Kanten, die das Strahlenmodell nicht zeigt.
+
+## 8a Messunsicherheit (KLI-U)
+
+Zwei Schichten, je Pixel zusammengeführt (Wurzel aus der Summe der Quadrate):
+
+- **Zufällige Beiträge der Messung** ändern nur Bilder oder Stellungen, nicht die Optik: Monte Carlo
+  (GUM, Supplement 1) auf dem einmal gerechneten Bildstapel – Kamera (Schrotrauschen, Auslese,
+  Quantisierung), Scan (Jitter, Piezo-Bogen), Quelle (Schwankung, Drift). Scanfehler exakt durch
+  Fourier-Interpolation des bandbegrenzten Streifenanteils an die wahren Stellungen.
+- **Optische Toleranzen** ändern die Optik: je Toleranz ein äußerer Sweep der Pose um den z-Scan
+  (ein Meta-Block um einen Meta-Block, W108), ∂h/∂p je Pixel aus einer Geraden durch die Höhen,
+  Beitrag |∂h/∂p| u(p); zwei Scans je Toleranz.
+
+Neben Median und 95-%-Wert zählt die räumliche Korrelation: Kamerarauschen ist von Pixel zu Pixel
+unabhängig, Scanfehler treffen alle Pixel gleicher Höhe gleich (sie folgen der Topografie und gehen
+voll in Stufenhöhen ein). Am Linnik des Beispiels (Phase, 12 bit, 10 000 e⁻, Jitter 1 nm): 0,44 nm,
+kleiner als die Modellabweichung von 1,0 nm RMS.
 
 ## 9 Fragen und Entscheidungen
 

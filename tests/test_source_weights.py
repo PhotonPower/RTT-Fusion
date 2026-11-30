@@ -42,7 +42,7 @@ def _stop_system(w_lambda: tuple[Any, Any], w_field: tuple[Any, Any]) -> dict[st
         return base if w is None else {**base, "weight": w}
 
     return {
-        "schema_version": "0.11.0",
+        "schema_version": "0.9.0",  # readable by raytatouille 0.9 (CI) and newer
         "name": "weights",
         "units": {"length": "mm", "wavelength": "um"},
         "wavelengths": [

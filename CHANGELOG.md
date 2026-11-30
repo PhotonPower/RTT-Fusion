@@ -10,6 +10,11 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
   zur Topografiemessung als eigenes Plugin – Blöcke für die Auswertung der Korrelogramme, Aktionen
   für Aufbau, Spektrum, Topografie und Scanplanung, Lücken im Unterbau, Stufen KLI-0 bis KLI-5
   und Referenzfälle (`docs/konzept-plugin-kl-interferometrie.md`).
+- **Höhenkarten** (Konzept KL-Interferometrie, Lücke V2): Datentyp `height_map` mit
+  `graph.heightmap.HeightMap` (Höhen in mm, NaN ohne Wert, Güte, Hinweis; Mittelwert, RMS,
+  Spitze-Tal) und der Anzeige-Block `display.height_map` (Höhen in nm, Pixel ohne Höhe leer).
+  `display.image` übernimmt Achsen und Einheit einer Ansicht, die sie angibt; `display.plot`
+  zeigt eine Ansicht mit Kurven (z. B. ein Korrelogramm) unverändert. Testfälle W105–W107.
 
 ## [0.6.1] - 2026-11-30
 

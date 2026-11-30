@@ -50,6 +50,7 @@ NEEDS: dict[str, str] = {
     "evaluator in `rtt_fusion.graph.emitter`, physics in `couplings.dipole_layers`",
     "display.image": "nothing",
     "display.plot": "nothing",
+    "display.height_map": "nothing",
     "fg.grating": "`table`/`table_data` (Jones table): nothing for rays, the optional C++ "
     "extension `rtt_fusion._diffraction` speeds them up; `fouriergrating`/`config`: "
     "fouriergrating; H or S: fieldtracing and a configuration (a table turns fields and spectra "

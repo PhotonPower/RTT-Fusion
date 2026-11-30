@@ -7,6 +7,8 @@ a dockable window per display block):
 - `display.image`: an image result (a camera, a detector) – the image;
 - `display.plot`: a meta block's result (sweep, replicates, optimisation) – the measure over the
   parameter; an image – its central row and column; numbers – over their index;
+- `display.height_map`: a height map (data type `height_map`, e.g. of an interferometric
+  evaluation) – the heights in nm, pixels without a height blank;
 - `display.beam`: light of any block output (a probe; an output may feed several links): the
   intensity on the port plane (the plane through the centroid of the light, perpendicular to its
   mean direction) – rays as a coherent ray image (`imaging.coherent_image`), fields as the field
@@ -23,6 +25,7 @@ import numpy as np
 
 from rtt_fusion._types import FloatArray
 from rtt_fusion.graph.execute import Context, Evaluator, ExecutionError
+from rtt_fusion.graph.heightmap import NM_PER_MM, HeightMap
 from rtt_fusion.graph.imaging import Image, coherent_image
 from rtt_fusion.graph.light import RayBundle
 from rtt_fusion.graph.meta import MetaResult
@@ -72,6 +75,15 @@ def _single(inputs: dict[str, Any], node: Node) -> Any:
 def image_view(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) -> View:
     value = _single(inputs, node)
     if isinstance(value, View) and value.image is not None:
+        if value.unit:  # a view of another block that says what its image holds: keep its axes
+            return View(
+                "image",
+                _title(node, value.title or "image"),
+                image=value.image,
+                x_label=value.x_label or "u (mm)",
+                y_label=value.y_label or "v (mm)",
+                unit=value.unit,
+            )
         value = value.image
     if not isinstance(value, Image):
         raise ExecutionError(
@@ -97,6 +109,15 @@ def plot_view(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) -> 
             curves=[Curve(value.measure, list(value.values), list(value.measures))],
             x_label=value.parameter,
             y_label=value.measure,
+        )
+    if isinstance(value, View) and value.kind == "curves" and value.curves:  # e.g. a correlogram
+        return View(
+            "curves",
+            title,
+            curves=list(value.curves),
+            x_label=value.x_label,
+            y_label=value.y_label,
+            unit=value.unit,
         )
     if isinstance(value, View) and value.image is not None:
         value = value.image
@@ -131,6 +152,25 @@ def plot_view(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) -> 
             x_label="index",
         )
     raise ExecutionError("exec.display", f"cannot plot a {type(value).__name__}", node.id)
+
+
+def height_map_view(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) -> View:
+    value = _single(inputs, node)
+    if isinstance(value, list):
+        value = value[0]
+    if not isinstance(value, HeightMap):
+        raise ExecutionError(
+            "exec.display", f"a height map is expected, not a {type(value).__name__}", node.id
+        )
+    image = Image(np.asarray(value.heights, dtype=float) * NM_PER_MM, value.extent, note=value.note)
+    return View(
+        "image",
+        _title(node, "height map"),
+        image=image,
+        x_label="x (mm)",
+        y_label="y (mm)",
+        unit="nm",
+    )
 
 
 def _plane_of(bundles: list[RayBundle]) -> Any:
@@ -227,6 +267,13 @@ TYPES = (
         description="Display: curves of a sweep / optimisation, or profiles of an image",
     ),
     NodeType(
+        "display.height_map",
+        Category.ANALYSIS,
+        (data_in("in", "height_map", "height map"), data_out("view", "result", "view")),
+        (_TITLE,),
+        description="Display: a height map (e.g. of an interferometric evaluation) in nm",
+    ),
+    NodeType(
         "display.beam",
         Category.ANALYSIS,
         (light_in("in", "RH"), data_out("view", "result", "view")),
@@ -243,6 +290,7 @@ TYPES = (
 EVALUATORS: dict[str, Evaluator] = {
     "display.image": image_view,
     "display.plot": plot_view,
+    "display.height_map": height_map_view,
     "display.beam": beam_view,
 }
 

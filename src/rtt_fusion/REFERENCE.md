@@ -593,7 +593,7 @@ Generated from the registry by `tools/gen_llm_reference.py`; do not edit by hand
 `python -m rtt_fusion.reference --blocks --live` prints it from the installed registry.
 
 <!-- BEGIN GENERATED: block catalogue (python tools/gen_llm_reference.py) -->
-43 block types. Per type: category and description; needs (optional packages); native = representations the evaluator computes in (the executor converts the rest at its ports); sockets as `name` in|out light:<accepted representations>[@side] or data:<type> (blocks of category source/domain/splitter/detector also get the data input `pose`, type drive); ports as name(in socket→out socket), the names `Model.connect` and branch steps use; through = output ← inputs it depends on; `param name type = default [unit] range of options – description`.
+44 block types. Per type: category and description; needs (optional packages); native = representations the evaluator computes in (the executor converts the rest at its ports); sockets as `name` in|out light:<accepted representations>[@side] or data:<type> (blocks of category source/domain/splitter/detector also get the data input `pose`, type drive); ports as name(in socket→out socket), the names `Model.connect` and branch steps use; through = output ← inputs it depends on; `param name type = default [unit] range of options – description`.
 
 ### analysis.camera_image
 analysis: Irradiance image of a detector with many rays.
@@ -661,6 +661,12 @@ analysis: Display: the light at a block output (probe), intensity on its port pl
 - param `title` text = "" – window title (default: the block name)
 - param `pixels` integer = 128 range 16…2048
 - param `margin` number = 0.1 range 0… – window margin
+
+### display.height_map
+analysis: Display: a height map (e.g. of an interferometric evaluation) in nm.
+- needs: nothing; native: R
+- sockets: `in` in data:height_map; `view` out data:result
+- param `title` text = "" – window title (default: the block name)
 
 ### display.image
 analysis: Display: an image result (camera, detector) in its own window.

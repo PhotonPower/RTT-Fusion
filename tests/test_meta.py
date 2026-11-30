@@ -6,6 +6,8 @@ the analytic Michelson: I(δ) = 2 I_Arm (1 + cos 2k₀δ), I_Arm = 1/4, δ the e
   only the blocks behind the changed mirror run again).
 - W25 replicates over δ equally spaced over one period λ/2: the mean image is 2 I_Arm on the axis
   (the cosine averages out); optimisation of δ within [λ/4, 3λ/4] for the maximum: δ = λ/2.
+- W108 a sweep around a sweep: arm A longer by two inner steps moves the inner curve by two
+  positions; the outer measure is the mean of the inner ones.
 """
 
 from __future__ import annotations
@@ -217,3 +219,47 @@ def test_w36_phase_shifter_on_a_raytatouille_mirror() -> None:
     # the same as an offset along the normal: the test mirror's normal is +y in its parent frame
     shifted = np.asarray(sweep(False).measures)
     assert np.allclose(y, shifted, rtol=0, atol=1e-9 * y.max())
+
+
+def test_w108_sweep_around_a_sweep() -> None:
+    """W108: a tolerance swept around a scan (KLI-U): arm A longer by two steps of the inner scan
+    of mirror B moves the inner correlogram by exactly two positions; the outer measure of each
+    inner result is the mean of its measures."""
+    ex = michelson()
+    meta.register(ex.registry)
+    ex.evaluators.update(meta.EVALUATORS)
+    step = WAVELENGTH_MM / 16
+    inner = [X0 + k * step for k in range(-24, 25)]
+    ex.graph.add(
+        Node(
+            "scan",
+            "meta.sweep",
+            params={
+                "parameter": "mB.point[0]",
+                "collect": "cam.image",
+                "measure": "centre",
+                "values": inner,
+            },
+        )
+    )
+    ex.graph.add(
+        Node(
+            "tol",
+            "meta.sweep",
+            params={
+                "parameter": "mA.point[2]",
+                "collect": "scan.results",
+                "values": [20.0, 20.0 + 2 * step],
+            },
+        )
+    )
+    out = ex.evaluate("tol", "results")
+    assert isinstance(out, MetaResult) and out.values == [20.0, 20.0 + 2 * step]
+    plain, longer = out.results
+    assert isinstance(plain, MetaResult) and isinstance(longer, MetaResult)
+    assert out.measures == pytest.approx(
+        [np.mean(plain.measures), np.mean(longer.measures)], rel=1e-12
+    )
+    a, b = np.asarray(plain.measures), np.asarray(longer.measures)
+    assert np.allclose(b[2:], a[:-2], rtol=0, atol=1e-9 * a.max())
+    assert not np.allclose(a, b)

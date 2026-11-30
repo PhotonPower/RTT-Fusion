@@ -6,6 +6,9 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ### Neu
 
+- **Meta-Block um einen Meta-Block**: Das Maß eines eingesammelten Sweep-Ergebnisses ist der
+  Mittelwert seiner Maße – damit sammelt ein `meta.sweep` die Ergebnisse eines anderen, z. B. eine
+  Toleranz um einen z-Scan (Sensitivitäten der KL-Interferometrie, KLI-U). Testfall W108.
 - **Konzept Plugin für KL-Interferometrie** (Entwurf mit ersten Entscheidungen): Weißlicht-Interferometer
   zur Topografiemessung als eigenes Plugin – Blöcke für die Auswertung der Korrelogramme, Aktionen
   für Aufbau, Spektrum, Topografie und Scanplanung, Lücken im Unterbau, Stufen KLI-0 bis KLI-5

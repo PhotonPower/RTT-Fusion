@@ -21,7 +21,8 @@ own result is cached under a key that contains the key of the observed output an
 parameter, so it is computed again when anything in front of the observed output changes.
 
 Measures of a collected image (`imaging.Image`): "peak", "centre" (mean of the 3×3 central
-pixels), "power"; of a number: the number.
+pixels), "power"; of a number: the number; of another meta block's result (a meta block around
+a meta block, e.g. a tolerance varied around a scan): the mean of its measures.
 """
 
 from __future__ import annotations
@@ -70,6 +71,9 @@ def measure_of(result: Any, measure: str) -> float:
         raise ExecutionError("exec.param", f"unknown measure {measure!r} ({', '.join(MEASURES)})")
     if isinstance(result, int | float | np.floating):
         return float(result)
+    if isinstance(result, MetaResult):  # a meta block around a meta block (e.g. a tolerance
+        # around a scan): the mean of the inner measures
+        return float(np.mean(result.measures)) if result.measures else float("nan")
     raise ExecutionError("exec.meta", f"no measure for a {type(result).__name__}")
 
 

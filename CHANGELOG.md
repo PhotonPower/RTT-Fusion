@@ -4,6 +4,8 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-01
+
 ### Neu
 
 - **Meta-Block um einen Meta-Block**: Das Maß eines eingesammelten Sweep-Ergebnisses ist der

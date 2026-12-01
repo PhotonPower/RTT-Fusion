@@ -1004,12 +1004,14 @@ detector: Detector / camera: amplitudes within, intensities across coherence gro
 ### rtt.mirror
 domain: Mirror (one surface, reflecting).
 - needs: raytatouille; evaluators in `rtt_fusion.graph.backend_rtt.EVALUATORS`, not in `workflow.registry()` (section 2.9); native: R
-- sockets: `in` in light:GHRS; `out` out light:GHRS; `drive` in data:drive; + dynamic (per node, from the import or `unroll`)
+- sockets: `in` in light:GHRS; `out` out light:GHRS; `drive` in data:drive; `height` in data:height_map; + dynamic (per node, from the import or `unroll`)
 - ports: front(in→out)
 - through: out ← in
 - param `surface` text = ""
 - param `offset` point = [0.0, 0.0, 0.0] [mm] – shift of the elements of the block (Raytatouille backend)
 - param `drive` number = 0.0 [mm] – shift along the surface normal (set by a phase shifter's drive)
+- param `height_offset` point = [0.0, 0.0] [mm] – where the centre of a height map at the input height lies on the surface (local x, y)
+- param `height_outside` choice = "zero" of zero|edge – the height beyond the map: 0 or the value at its edge
 
 ### rtt.part.detector
 detector: Raytatouille detector (a new element).

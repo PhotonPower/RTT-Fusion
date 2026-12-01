@@ -12,6 +12,15 @@ Verbindlich für alle Ports und Adapter; sie sind die von Raytatouille (`docs/ar
 - Fresnel Convention A (Byrnes, arXiv:1603.02720v5, Gl. (6)): s = k_ein × N/|…| mit N ins
   zweite Medium, p = k̂ × s je Welle; TE = s, TM = p; bei senkrechtem Einfall r_p = −r_s.
 
+## Höhenkarten auf Flächen
+
+Eine Höhenkarte (`height_map`, Höhen in mm, Ausdehnung in mm) am Eingang `height` eines
+`rtt.mirror` (#173) liegt in den lokalen Koordinaten x, y der Fläche, ihre Mitte auf dem Scheitel
+plus `height_offset`. Höhen zeigen zum einfallenden Licht – wie die Ausgänge von
+`hpfem.thermoelastic` und `kli.height_map` –, der Sag der Fläche ist −h (die lokale z-Achse eines
+Raytatouille-Spiegels zeigt in Richtung des einfallenden Lichts). Eine gleichmäßige Höhe h wirkt wie
+der um h zum Licht verschobene Spiegel (`drive` = −h); Test `tests/test_surface_height.py`.
+
 ## Ports
 
 Ein Port ist eine Ebene z = const mit

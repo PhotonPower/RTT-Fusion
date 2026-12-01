@@ -14,7 +14,11 @@ the field angles. Amplitude √weight (Raytatouille's power-normalised weight), 
 Raytatouille's OPL (vacuum-equivalent). Each coherence group (field point × wavelength) carries
 the power factor w_λ·w_field of the system (`wavelengths[].weight`, `fields.points[].weight`,
 default 1; absolute, not normalised – #155): its amplitude is multiplied by √(w_λ·w_field), a
-group of weight 0 is not traced.
+group of weight 0 is not traced. Several paths of a group interfere: they are traced with the
+polarisation ray tracing and go as two input polarisations, so the phases of the Fresnel
+coefficients (a metal, an internal reflection, total internal reflection) enter as node-wise and
+in H – unless all their polarisation maps agree up to a positive factor (ideal mirrors and beam
+splitters), where the scalar amplitude √weight gives the same image (`_coherent_paths_light`).
 
 Fields (R18b): if the plan gives the link into the detector the representation H, the rays are
 taken right after the last surface before the detector (recorded path, with Raytatouille's
@@ -953,18 +957,34 @@ def detector(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) -> A
     fields: list[FieldBundle] = []
     steps = max(len(live) * compiled.field_count * len(compiled.wavelengths_um), 1)
     trace_part = 0.3 if fields_wanted else 1.0  # with fields the propagation takes the rest
+    # several pure paths of a group interfere: their Fresnel phases count (`_coherent_paths_light`)
+    coherent = not fields_wanted and len(live) >= 2 and not _polarised(ctx)
     step = 0
-    for path in live:
-        for field in range(compiled.field_count):
-            for wl in range(len(compiled.wavelengths_um)):
-                ctx.report(
-                    trace_part * step / steps,
-                    f"{node.name or node.id}: {path}, field {field + 1}/{compiled.field_count}, "
-                    f"λ {wl + 1}/{len(compiled.wavelengths_um)}",
+    for field in range(compiled.field_count):
+        for wl in range(len(compiled.wavelengths_um)):
+            ctx.report(
+                trace_part * step / steps,
+                f"{node.name or node.id}: field {field + 1}/{compiled.field_count}, "
+                f"λ {wl + 1}/{len(compiled.wavelengths_um)}",
+            )
+            step += len(live)
+            if weights[field, wl] <= 0:
+                continue  # weight 0: the group is not traced
+            if coherent:
+                bundles += _coherent_paths_light(
+                    ctx,
+                    node,
+                    compiled,
+                    layouts,
+                    live,
+                    field,
+                    wl,
+                    rings,
+                    waist,
+                    float(weights[field, wl]),
                 )
-                step += 1
-                if weights[field, wl] <= 0:
-                    continue  # weight 0: the group is not traced
+                continue
+            for path in live:
                 rays, waves = one(path, field, wl, fields_wanted)
                 bundles += rays
                 fields += waves
@@ -1023,8 +1043,6 @@ def _path_light(
     """The light of one path, field point and wavelength at the detector: ray bundles on its
     surface (R) or fields after the last surface before it (H); `group_weight`: the group's
     power factor (#155)."""
-    import raytatouille as rt
-
     foreign = [
         b
         for b in ctx.graph.meta["paths"][path]
@@ -1033,23 +1051,10 @@ def _path_light(
     if foreign:
         out = _split_path(ctx, node, path, foreign, field, wl, fields_wanted, group_weight)
         return ([], out) if fields_wanted else (out, [])
-    rays = (
-        _edge_refined(ctx, compiled, path, rings, field, wl)
-        if fields_wanted
-        else _start_rays(ctx, compiled, path, rings, field, wl)
-    )
-    pupil = np.stack([np.asarray(rays.pupil_x), np.asarray(rays.pupil_y)], -1).copy()
-    apod = np.exp(-np.sum(pupil * pupil, axis=1) / waist**2) if waist > 0 else np.ones(len(pupil))
-    apod = _weighted(apod, group_weight)
     polarised = not fields_wanted and _polarised(ctx)
     effects = _effects(ctx)
-    _, rec = rt.trace.trace(
-        compiled,
-        rays,
-        path=path,
-        record_path=True,
-        max_recorded_rays=max(rays.size, 1),
-        polarization=fields_wanted or polarised,
+    rec, pupil, apod = _trace_path(
+        ctx, compiled, path, rings, field, wl, waist, group_weight, fields_wanted, polarised
     )
     if polarised:
         return (
@@ -1074,6 +1079,63 @@ def _path_light(
             )
         except FieldError as e:
             raise ExecutionError("exec.field", f"path {path}: {e}", node.id) from e
+    return _scalar_rays(
+        ctx, node, compiled, layouts, rec, pupil, apod, path, field, wl, effects
+    ), []
+
+
+def _trace_path(
+    ctx: Context,
+    compiled: Any,
+    path: str,
+    rings: int,
+    field: int,
+    wl: int,
+    waist: float,
+    group_weight: float,
+    fields_wanted: bool,
+    polarization: bool,
+) -> tuple[Any, Any, Any]:
+    """Start rays of a pure path traced along it with the recorded path: (record, start
+    coordinates (N, 2), amplitude apodisation (N,) with the group's power factor)."""
+    import raytatouille as rt
+
+    rays = (
+        _edge_refined(ctx, compiled, path, rings, field, wl)
+        if fields_wanted
+        else _start_rays(ctx, compiled, path, rings, field, wl)
+    )
+    pupil = np.stack([np.asarray(rays.pupil_x), np.asarray(rays.pupil_y)], -1).copy()
+    apod = np.exp(-np.sum(pupil * pupil, axis=1) / waist**2) if waist > 0 else np.ones(len(pupil))
+    apod = _weighted(apod, group_weight)
+    _, rec = rt.trace.trace(
+        compiled,
+        rays,
+        path=path,
+        record_path=True,
+        max_recorded_rays=max(rays.size, 1),
+        polarization=fields_wanted or polarization,
+    )
+    return rec, pupil, apod
+
+
+def _scalar_rays(
+    ctx: Context,
+    node: Node,
+    compiled: Any,
+    layouts: list[Any],
+    rec: Any,
+    pupil: Any,
+    apod: Any,
+    path: str,
+    field: int,
+    wl: int,
+    effects: Effects,
+) -> list[RayBundle]:
+    """The rays of a pure path at the detector as one scalar bundle (key polarisation 0):
+    amplitude √weight (Raytatouille's power-normalised weight of the unpolarised source), no
+    phase of the interactions. Exact for the image of a single path, and for several paths of a
+    coherence group only when their polarisation maps agree (`_jones_maps_agree`)."""
     count = np.asarray(rec.count)
     idx = np.asarray(rec.ray_indices)
     last = count - 1
@@ -1099,7 +1161,87 @@ def _path_light(
         alive=reached,
         path=(path,),
     )
-    return [bundle], []
+    return [bundle]
+
+
+#: largest |1 − γ| of a ray of a coherence group against its first ray (`_jones_maps_agree`) for
+#: which its paths still interfere as scalars: any two rays then err in their interference term by
+#: at most 1e-5 (a phase of 1e-5 rad, λ/600000; or that much contrast – the beams of a mirror
+#: tilted by 1 mrad, 2 mrad apart, give 1e-6), below the accuracy of the ray image itself (its
+#: linear interpolation of the field vector, 1.7e-5 of the peak at W52)
+SCALAR_MAP_TOLERANCE = 2.5e-6
+
+
+def _jones_maps(rec: Any) -> Any:
+    """(N, 3, 2) polarisation maps M = [prt·x, prt·y] of the rays that passed a recorded
+    (polarised) path, x and y the input polarisations of `_input_polarisations`."""
+    rows = np.flatnonzero(_passed(rec))
+    if len(rows) == 0:
+        return np.zeros((0, 3, 2), dtype=complex)
+    direction = np.asarray(rec.direction)
+    prt = np.asarray(rec.prt)[rows, rec.slots - 1]
+    x, y = _input_polarisations(direction[rows, 0].mean(axis=0))
+    return np.asarray(np.einsum("nij,jp->nip", prt, np.stack([x, y], axis=1)))
+
+
+def _jones_maps_agree(maps: list[Any]) -> bool:
+    """True if the polarisation maps of all rays of the paths of one coherence group are real
+    positive multiples of one map (M = c·Q, c > 0), to `SCALAR_MAP_TOLERANCE`. The unpolarised
+    image is the incoherent sum of the two input polarisations, ½ Σ_p |Σ_paths a M e_p
+    e^{ik₀OPL}|²; the interference term of two rays in it is that of the scalar image (amplitudes
+    √weight) times γ = ⟨M₁, M₂⟩_F/(‖M₁‖_F ‖M₂‖_F), and γ = 1 only for M₂ = c·M₁, c > 0
+    (Cauchy–Schwarz). Tested: |1 − γ| of every ray against the first one (pairs: at most four
+    times that). A phase of a Fresnel coefficient (metal, total internal reflection, the sign of
+    an internal reflection), different s/p magnitudes or a turned polarisation break it."""
+    m = np.concatenate(maps) if maps else np.zeros((0, 3, 2), dtype=complex)
+    norms = np.linalg.norm(m, axis=(1, 2))
+    lit = norms > 0
+    if not np.any(lit):
+        return True
+    unit = m[lit] / norms[lit, None, None]
+    gamma = np.einsum("nij,ij->n", unit, unit[0].conj())
+    return bool(np.max(np.abs(1.0 - gamma)) <= SCALAR_MAP_TOLERANCE)
+
+
+def _coherent_paths_light(
+    ctx: Context,
+    node: Node,
+    compiled: Any,
+    layouts: list[Any],
+    paths: list[str],
+    field: int,
+    wl: int,
+    rings: int,
+    waist: float,
+    group_weight: float,
+) -> list[RayBundle]:
+    """The ray bundles (R) of several pure paths of one coherence group (field point and
+    wavelength) at a detector: they interfere. Traced with the polarisation ray tracing; the
+    image of an unpolarised source is the incoherent sum of two orthogonal input polarisations,
+    so the paths go as two polarised bundles each (keys 0 and 1, `_polarised_rays`) – the phases
+    of the Fresnel coefficients (a metal, a layer's substrate, total internal reflection) and
+    their s/p difference enter. Where every ray of the group has the same polarisation map up to
+    a positive factor (`_jones_maps_agree`: ideal mirrors and beam splitters, the same geometry in
+    each arm) the scalar bundles with amplitude √weight give the same image at half the cost and
+    are used."""
+    effects = _effects(ctx)
+    traced = [
+        (
+            path,
+            *_trace_path(ctx, compiled, path, rings, field, wl, waist, group_weight, False, True),
+        )
+        for path in paths
+    ]
+    build = (
+        _scalar_rays
+        if _jones_maps_agree([_jones_maps(rec) for _, rec, _, _ in traced])
+        else _polarised_rays
+    )
+    return [
+        b
+        for path, rec, pupil, apod in traced
+        for b in build(ctx, node, compiled, layouts, rec, pupil, apod, path, field, wl, effects)
+    ]
 
 
 def _polarised_rays(

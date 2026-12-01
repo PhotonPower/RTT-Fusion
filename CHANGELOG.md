@@ -40,6 +40,26 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 - `hpfem.thermoelastic`: der Ausgang `interfaces` hat jetzt den Datentyp `height_maps` (statt
   `result`), damit er direkt an den Eingang `interfaces` der Schichtprobe passt.
 
+### Behoben
+
+- **Phase der Fresnel-Koeffizienten im Strahlbild ganzer Pfade** (R, ohne ersetzten Block): Ein
+  Strahl trug die Amplitude √Gewicht ohne die Phase der Reflexionen und Brechungen – die Reflexion
+  an einem Metall (`CONST:n,k`), das Vorzeichen einer inneren gegen eine äußere Reflexion, eine
+  Totalreflexion fehlten; knotenweise und als Feld (H) trägt die Polarisationsmatrix sie. Erreichen
+  mehrere Pfade einer Quelle den Detektor, rechnet Raytatouille sie jetzt mit Polarisation, und
+  das Bild ist wie knotenweise die inkohärente Summe zweier Eingangspolarisationen
+  (Schlüssel 0 und 1). Nur wenn die Polarisationsmatrizen aller Strahlen einer Kohärenzgruppe bis
+  auf einen positiven Faktor gleich sind (|1 − γ| ≤ 2,5e-6, γ das normierte Frobenius-Produkt;
+  ideale Spiegel und Teiler, auch leicht gekippt), bleibt das skalare Bild: es ist dann dasselbe,
+  bei halber Rechenzeit. Ein einzelner Pfad bleibt skalar (exakt). Betroffen ist z. B. die
+  Schichtprobe auf Metall (#175 L2): am Bildmittelpunkt (8 Ringe, 32 × 24 Pixel) Pfad `layer` mit
+  Referenzarm 0,1342 ganze Pfade gegen 0,1147 knotenweise, jetzt gleich (1,2e-10). Kosten:
+  Michelson mit Metallprobe (30 Ringe, 256²) 83 → 158 ms, idealer Michelson unverändert (77 ms).
+  Tests F1–F4 (`test_fresnel_phase.py`): Streifenphase einer Metallprobe gegen die Fresnel-Formel
+  r = (1 − ñ)/(1 + ñ) (Aluminium 0,276 rad, Gold 0,570 rad gegen n = 1,5; ≤ 3,5e-11 rad ganze
+  Pfade und knotenweise, 2,0e-10 rad als Feld), innere gegen äußere Reflexion π, Schichtprobe
+  ganze Pfade = knotenweise, die Regel.
+
 ## [0.11.0] - 2026-12-01
 
 ### Neu

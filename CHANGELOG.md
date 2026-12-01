@@ -4,6 +4,8 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-01
+
 ### Neu
 
 - **`hpfem.thermoelastic` mit modulierter Heizung** (Konzept #165, Stufe TM2; hp-FEM #168): mit

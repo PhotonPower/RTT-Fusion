@@ -406,7 +406,7 @@ def thermoelastic(ctx: Context, node: Node, socket: str, inputs: dict[str, Any])
                 extent,
                 note=f"interface {k + 1}: top of {names[k]}, centre {row[0] * 1e6:.3g} nm",
             )
-            for k, row in enumerate(sol.interfaces_mm)
+            for k, row in enumerate(list(np.asarray(sol.interfaces_mm)))
         ]
     if socket == "interfaces_phase":
         phases = sol.interfaces_phase_deg

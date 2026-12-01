@@ -4,6 +4,20 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ## [Unreleased]
 
+### Neu
+
+- **Strenge Proben bewegen**: Ein Block, der eine Raytatouille-Fläche ersetzt (`fg.grating`,
+  `hpfem.grating` als Probe), hat wie ein Spiegel den Eingang `drive` (Verschiebung längs der
+  Normalen, z. B. ein z-Scan über `meta.sweep`), und sein `pose`-Eingang (R26) bewegt ihn starr.
+  Bewegt wird die ersetzte Fläche im System: Die strenge Lösung (Jones-Tabelle, Feldoperator) hängt
+  nicht davon ab, wo das periodische Gitter steht – sie kommt aus dem Cache, der Weg des Lichts zur
+  verschobenen Ebene bringt die Phase k·dz·(cos θ_m + cos θ_ein) jeder Ordnung. Ein z-Scan über eine
+  strenge Probe kostet so viel wie über einen Spiegel. Ein Block, den ein Aktuator trägt
+  (`keep_pose`), bewegt sich weiter nur mit dem Aktuator. Tests: das bewegte Spiegelgitter ist der
+  bewegte Spiegel (Strahlen und Felder), ein Phasengitter außerhalb des Fokus ist das Gitter im
+  Fokus mit der Phase der Bewegung in seiner Tabelle (Talbot), ein Sweep fährt die Gitterprobe.
+
+
 ### Behoben
 
 - **Ein- und Ausgang gleichen Namens** (Raytatouille Fusion #216): `find_cycle` führt Ein- und

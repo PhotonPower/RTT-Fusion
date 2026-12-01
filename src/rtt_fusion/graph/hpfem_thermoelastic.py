@@ -1,5 +1,6 @@
 """Block `hpfem.thermoelastic`: the thermoelastic deformation of a sample heated by a laser
-(concept #165, stage TM1 – steady, axisymmetric, a stack of layers; the Linnik micro-dilatometer).
+(concept #165, stages TM1/TM2 – steady or modulated, axisymmetric, a stack of layers; the Linnik
+micro-dilatometer).
 
 A data block without light. Input `heating`: the irradiance of the heating laser on the sample
 (`imaging.Image`, W/mm²; a detector of the heating path) – without it a Gaussian spot of
@@ -13,7 +14,12 @@ elasticity with the thermal strain, axisymmetric about the spot's centre; out co
 - `profile`: u_z (nm) and ΔT (K) over the radius (a `View` of curves),
 - `report`: absorbed power, peak temperature, centre displacement, domain, DoFs.
 
-Modulated heating (`frequency` > 0), defects and 3D come with the stages TM2/TM3.
+Modulated heating (`frequency` > 0, TM2; hp-FEM's time-harmonic heat conduction): the irradiance
+is the amplitude of the heating; `height` and `temperature` are amplitudes, `height_phase` and
+`temperature_phase` their phase lags (degrees; positive: the response follows the heating later),
+`profile` shows them too. Every layer needs its heat capacity `heat_capacity` (ρc); the diffusion
+length √(2κ/(ρc ω)) – the depth the signal comes from – is in the report. Defects and 3D come
+with TM2/TM3.
 """
 
 from __future__ import annotations
@@ -33,7 +39,7 @@ from rtt_fusion.graph.imaging import Image
 from rtt_fusion.graph.model import Category, Node, NodeType, ParamSpec, data_in, data_out
 from rtt_fusion.graph.registry import NodeTypeRegistry
 
-#: silicon at room temperature (κ, α, E, ν): a substrate that reaches to the depth of the domain
+#: silicon at room temperature (κ, α, E, ν, ρc): a substrate that reaches to the depth of the domain
 SILICON = {
     "name": "Si",
     "thickness": 0.0,
@@ -41,6 +47,7 @@ SILICON = {
     "expansion": 2.6e-6,
     "youngs_modulus": 130e9,
     "poisson_ratio": 0.28,
+    "heat_capacity": 1.63e6,
 }
 
 TYPE = NodeType(
@@ -51,6 +58,8 @@ TYPE = NodeType(
         data_out("height", "height_map", "height"),
         data_out("temperature", "result", "temperature"),
         data_out("profile", "result", "profile"),
+        data_out("height_phase", "result", "height phase"),
+        data_out("temperature_phase", "result", "temperature phase"),
         data_out("report", "result", "report"),
     ),
     (
@@ -60,7 +69,7 @@ TYPE = NodeType(
             [SILICON],
             description="layers from the top down: name, thickness (mm; 0 for the substrate, the "
             "last one), conductivity (W/(m K)), expansion (1/K), youngs_modulus (Pa), "
-            "poisson_ratio",
+            "poisson_ratio, heat_capacity (ρc, J/(m³ K); for modulated heating)",
         ),
         ParamSpec(
             "absorptance",
@@ -92,7 +101,8 @@ TYPE = NodeType(
             0.0,
             unit="Hz",
             minimum=0.0,
-            description="modulation of the heating; 0: steady (stage TM1 – modulated with TM2)",
+            description="modulation of the heating; 0: steady; > 0: amplitudes and phase lags "
+            "(every layer needs heat_capacity ρc)",
         ),
         ParamSpec(
             "domain_radius",
@@ -160,10 +170,11 @@ def _layers(node: Node) -> list[ad.Layer]:
 def _computed(ctx: Context, node: Node, heating: Any) -> dict[str, Any]:
     """The solution and the output grid, computed once per parameters and heating."""
     params = dict(node.params)
-    if float(params.get("frequency", 0.0) or 0.0) > 0:
+    frequency = float(params.get("frequency", 0.0) or 0.0)
+    if frequency > 0 and not ad.modulated_available():
         raise ExecutionError(
-            "exec.param",
-            "frequency: modulated heating comes with stage TM2; 0 computes the steady state",
+            "exec.no_solver",
+            "modulated heating needs hp-FEM with the time-harmonic heat conduction (0.8)",
             node.id,
         )
     if not ad.available():
@@ -174,6 +185,12 @@ def _computed(ctx: Context, node: Node, heating: Any) -> dict[str, Any]:
             node.id,
         )
     layers = _layers(node)
+    if frequency > 0 and any(layer.heat_capacity <= 0 for layer in layers):
+        raise ExecutionError(
+            "exec.param",
+            "stack: modulated heating needs heat_capacity (ρc) for every layer",
+            node.id,
+        )
     absorptance = float(params.get("absorptance", 0.65))
     h = hashlib.sha1(json.dumps(params, sort_keys=True, default=str).encode())
     if heating is not None:
@@ -216,6 +233,9 @@ def _computed(ctx: Context, node: Node, heating: Any) -> dict[str, Any]:
         cum = np.cumsum(ring)
         r99 = float(r_mm[min(int(np.searchsorted(cum, 0.999 * cum[-1])), len(r_mm) - 1)])
         domain = 100.0 * max(r99, 1e-6)
+        if frequency > 0:  # the thermal wave has died out 10 diffusion lengths beyond the spot
+            mu = max(layer.diffusion_length_mm(frequency) for layer in layers)
+            domain = min(domain, max(r99, 1e-6) + 10 * mu)
     domain = max(domain, 1.5 * math.sqrt(2) * reach)
     ctx.report(0.1, f"{node.name or node.id}: hp-FEM, domain {domain:.3g} mm")
     try:
@@ -228,6 +248,7 @@ def _computed(ctx: Context, node: Node, heating: Any) -> dict[str, Any]:
             order=int(params.get("order", 3)),
             cells_per_spot=int(params.get("cells_per_spot", 12)),
             spot_mm=spot,
+            frequency_hz=frequency,
         )
     except (ValueError, RuntimeError) as e:
         raise ExecutionError("exec.solver", f"hp-FEM: {e}", node.id) from e
@@ -258,19 +279,45 @@ def thermoelastic(ctx: Context, node: Node, socket: str, inputs: dict[str, Any])
             y_label="y (mm)",
             unit="K",
         )
+    modulated = sol.uz_phase_deg is not None and sol.temperature_phase_deg is not None
+    if socket in ("height_phase", "temperature_phase"):
+        phase = sol.uz_phase_deg if socket == "height_phase" else sol.temperature_phase_deg
+        what = "displacement" if socket == "height_phase" else "temperature"
+        values = (
+            ad.on_grid(sol.r_mm, phase, u, v, centre)
+            if phase is not None
+            else np.zeros((len(v), len(u)))
+        )
+        title = (
+            f"phase lag of the {what} at {sol.frequency_hz:.4g} Hz"
+            if modulated
+            else f"phase of the {what}: 0 (steady heating)"
+        )
+        return View(
+            "image",
+            title,
+            image=Image(values, extent),
+            x_label="x (mm)",
+            y_label="y (mm)",
+            unit="°",
+        )
     if socket == "profile":
         reach = float(np.hypot(extent[1] - extent[0], extent[3] - extent[2]) / 2)
         keep = sol.r_mm <= reach
         r = [float(x) for x in sol.r_mm[keep]]
-        return View(
-            "curves",
-            "surface over the radius",
-            curves=[
-                Curve("u_z (nm)", r, [float(x) * 1e6 for x in sol.uz_mm[keep]]),
-                Curve("ΔT (K)", r, [float(x) for x in sol.temperature_k[keep]]),
-            ],
-            x_label="r (mm)",
+        curves = [
+            Curve("u_z (nm)", r, [float(x) * 1e6 for x in sol.uz_mm[keep]]),
+            Curve("ΔT (K)", r, [float(x) for x in sol.temperature_k[keep]]),
+        ]
+        if sol.uz_phase_deg is not None and sol.temperature_phase_deg is not None:
+            curves += [
+                Curve("phase u_z (°)", r, [float(x) for x in sol.uz_phase_deg[keep]]),
+                Curve("phase ΔT (°)", r, [float(x) for x in sol.temperature_phase_deg[keep]]),
+            ]
+        title = "surface over the radius" + (
+            f" (amplitudes at {sol.frequency_hz:.4g} Hz)" if modulated else ""
         )
+        return View("curves", title, curves=curves, x_label="r (mm)")
     if socket == "report":
         return {
             "absorbed_power_w": sol.absorbed_w,
@@ -278,6 +325,14 @@ def thermoelastic(ctx: Context, node: Node, socket: str, inputs: dict[str, Any])
             "centre_displacement_nm": float(sol.uz_mm[0] * 1e6),
             "domain_radius_mm": sol.domain_radius_mm,
             "dofs": sol.dofs,
+            "frequency_hz": sol.frequency_hz,
+            "diffusion_length_mm": {
+                layer.name or f"layer {k + 1}": layer.diffusion_length_mm(sol.frequency_hz)
+                for k, layer in enumerate(_layers(node))
+            },
+            "centre_phase_deg": (
+                float(sol.uz_phase_deg[0]) if sol.uz_phase_deg is not None else 0.0
+            ),
         }
     raise ExecutionError("exec.socket_unknown", f"no output {socket!r}", node.id)
 

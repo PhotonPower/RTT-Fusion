@@ -1,5 +1,6 @@
 """Adapter for hp-FEM's heat conduction and elasticity: the thermoelastic deformation of a sample
-heated by a laser (concept #165, stage TM1: steady, axisymmetric, a stack of layers).
+heated by a laser (concept #165, stages TM1 and TM2: steady or modulated, axisymmetric, a stack of
+layers).
 
 The heating laser's irradiance on the sample (W/mm², from a detector of the heating path or a
 Gaussian spot) is absorbed at the surface: a heat flux q_s = A · E into the body (hp-FEM #166,
@@ -8,6 +9,12 @@ Gaussian spot) is absorbed at the surface: a heat flux q_s = A · E into the bod
 goes as the thermal strain α ΔT into the axisymmetric elasticity with the bottom clamped. The
 surface displacement u_z (towards the light: the body lies at z < 0) and the temperature rise
 come back on the surface radii.
+
+Modulated heating (TM2, hp-FEM #168): the irradiance is the amplitude of a heating at f; hp-FEM
+solves for the complex amplitude θ of T = T̄ + Re(θ e^(−iωt)) (needs ρc per layer) and the
+quasi-static elasticity takes it as a complex temperature. Out come amplitude and phase lag
+arg θ (degrees; positive: the response follows the heating later). The mesh resolves the
+diffusion length μ = √(2κ/(ρc ω)) of every layer.
 
 Units: hp-FEM computes SI (metres, W/m², K, Pa); every conversion happens here (AGENTS.md rule
 3): lengths mm ↔ m, irradiance W/mm² ↔ W/m². Powers of the axisymmetric problem are per radian
@@ -48,6 +55,15 @@ def available() -> bool:
     return hasattr(setup, "heat_flux") and hasattr(setup, "axisymmetric")
 
 
+def modulated_available() -> bool:
+    """True with an hp-FEM that has the time-harmonic heat conduction (0.8)."""
+    try:
+        hp = _hp()
+    except ImportError:
+        return False
+    return hasattr(hp.ThermalSetup(), "angular_frequency")
+
+
 @dataclass(frozen=True)
 class Layer:
     """A layer of the sample, from the top down; the last one with thickness 0 is the substrate
@@ -59,6 +75,14 @@ class Layer:
     expansion: float  # α [1/K]
     youngs_modulus: float  # E [Pa]
     poisson_ratio: float  # ν
+    heat_capacity: float = 0.0  # ρc [J/(m³ K)] (modulated heating)
+
+    def diffusion_length_mm(self, frequency_hz: float) -> float:
+        """μ = √(2κ/(ρc ω)) in mm (inf for steady heating or without ρc)."""
+        if frequency_hz <= 0 or self.heat_capacity <= 0:
+            return math.inf
+        omega = 2 * math.pi * frequency_hz
+        return math.sqrt(2 * self.conductivity / (self.heat_capacity * omega)) / M_PER_MM
 
     @staticmethod
     def of(d: dict[str, Any]) -> Layer:
@@ -69,6 +93,7 @@ class Layer:
             float(d["expansion"]),
             float(d["youngs_modulus"]),
             float(d["poisson_ratio"]),
+            float(d.get("heat_capacity", 0.0)),
         )
 
 
@@ -77,11 +102,14 @@ class Solution:
     """The surface of the heated sample on the radii `r_mm`."""
 
     r_mm: FloatArray
-    uz_mm: FloatArray  # displacement towards the light (out of the body)
-    temperature_k: FloatArray  # temperature rise
-    absorbed_w: float  # absorbed power of the body (2π × per radian)
+    uz_mm: FloatArray  # displacement towards the light (modulated: its amplitude)
+    temperature_k: FloatArray  # temperature rise (modulated: its amplitude)
+    absorbed_w: float  # absorbed power of the body (2π × per radian; modulated: the amplitude)
     domain_radius_mm: float
     dofs: int
+    frequency_hz: float = 0.0
+    uz_phase_deg: FloatArray | None = None  # phase lag of u_z (modulated)
+    temperature_phase_deg: FloatArray | None = None  # phase lag of the temperature (modulated)
 
 
 def gaussian(power_w: float, radius_mm: float, r_mm: FloatArray) -> FloatArray:
@@ -120,33 +148,45 @@ def radial_profile(
     )
 
 
-def _graded(start: float, end: float, first: float, growth: float = 1.35) -> list[float]:
-    """Nodes from `start` to `end` (end > start) with the first step `first`, growing."""
+def _graded(
+    start: float, end: float, first: float, growth: float = 1.35, largest: float = math.inf
+) -> list[float]:
+    """Nodes from `start` to `end` (end > start) with the first step `first`, growing up to
+    `largest`."""
     nodes = [start]
-    step = first
+    step = min(first, largest)
     while nodes[-1] < end - 1e-12 * (end - start):
         nodes.append(min(nodes[-1] + step, end))
-        step *= growth
+        step = min(step * growth, largest)
     return nodes
 
 
 def _meridian(
-    layers: list[Layer], spot_mm: float, domain_mm: float, cells_per_spot: int
+    layers: list[Layer],
+    spot_mm: float,
+    domain_mm: float,
+    cells_per_spot: int,
+    frequency_hz: float = 0.0,
 ) -> tuple[list[float], list[float], list[int]]:
-    """Nodes in r and z (mm, z ≤ 0 increasing) and the layer index of every z interval."""
-    h = spot_mm / cells_per_spot
-    r = [h * i for i in range(cells_per_spot + 1)]
-    r += _graded(r[-1], domain_mm, h)[1:]
+    """Nodes in r and z (mm, z ≤ 0 increasing) and the layer index of every z interval. For
+    modulated heating no cell is taller than a third of its layer's diffusion length, nor wider
+    than a third of the substrate's (the field varies laterally on that scale)."""
+    largest = layers[-1].diffusion_length_mm(frequency_hz) / 3
+    h = min(spot_mm / cells_per_spot, largest)
+    n_spot = max(cells_per_spot, math.ceil(spot_mm / h))
+    r = [spot_mm * i / n_spot for i in range(n_spot + 1)]
+    r += _graded(r[-1], domain_mm, h, largest=largest)[1:]
     z = [0.0]
     owner: list[int] = []
     for k, layer in enumerate(layers):
         if layer.thickness_mm > 0:
-            n = max(2, math.ceil(layer.thickness_mm / h))
+            tallest = min(h, layer.diffusion_length_mm(frequency_hz) / 3)
+            n = max(2, math.ceil(layer.thickness_mm / tallest))
             for _ in range(n):
                 z.append(z[-1] - layer.thickness_mm / n)
                 owner.append(k)
         else:  # the substrate to the depth of the domain
-            down = _graded(-z[-1], domain_mm, min(h, domain_mm / 4))[1:]
+            down = _graded(-z[-1], domain_mm, min(h, domain_mm / 4), largest=largest)[1:]
             for d in down:
                 z.append(-d)
                 owner.append(k)
@@ -166,9 +206,12 @@ def solve(
     order: int = 3,
     cells_per_spot: int = 12,
     spot_mm: float | None = None,
+    frequency_hz: float = 0.0,
 ) -> Solution:
     """Temperature rise and surface displacement of the axisymmetric sample heated by the
-    irradiance profile `irradiance(r_mm)` (W/mm², zero beyond the last radius)."""
+    irradiance profile `irradiance(r_mm)` (W/mm², zero beyond the last radius); with
+    `frequency_hz` > 0 the irradiance is the amplitude of a modulated heating and amplitudes and
+    phase lags come back."""
     hp = _hp()
     r_mm = np.asarray(r_mm, dtype=float)
     irradiance = np.asarray(irradiance, dtype=float)
@@ -179,7 +222,12 @@ def solve(
         cum = np.cumsum(ring)
         spot_mm = float(r_mm[min(int(np.searchsorted(cum, 0.999 * cum[-1])), len(r_mm) - 1)])
     spot_mm = max(spot_mm, 1e-6)
-    r_nodes, z_nodes, owner = _meridian(layers, spot_mm, domain_radius_mm, cells_per_spot)
+    modulated = frequency_hz > 0
+    if modulated and any(layer.heat_capacity <= 0 for layer in layers):
+        raise ValueError("modulated heating needs the heat capacity ρc of every layer")
+    r_nodes, z_nodes, owner = _meridian(
+        layers, spot_mm, domain_radius_mm, cells_per_spot, frequency_hz if modulated else 0.0
+    )
     nr = len(r_nodes)
     vertices = np.array([[ri, zj] for zj in z_nodes for ri in r_nodes]) * M_PER_MM
     cells: list[list[int]] = []
@@ -212,6 +260,10 @@ def solve(
     setup.background_conductivity = layers[-1].conductivity
     setup.conductivity = {k + 1: layer.conductivity for k, layer in enumerate(layers)}
     setup.fixed_temperature = [(SIDE, 0.0), (BOTTOM, 0.0)]
+    if modulated:
+        setup.angular_frequency = 2 * math.pi * frequency_hz
+        setup.background_heat_capacity = layers[-1].heat_capacity
+        setup.heat_capacity = {k + 1: layer.heat_capacity for k, layer in enumerate(layers)}
     thermal = hp.Thermal2D(h1, setup)
     # zero beyond the last radius: a step right after it, then zero to beyond the domain
     edge = r_mm[-1] * (1 + 1e-9) + 1e-12
@@ -246,14 +298,27 @@ def solve(
     surface = np.array([[ri * M_PER_MM, 0.0] for ri in r_nodes])
     shift = np.asarray(elasticity.displacements_at(u, surface))
     locator = hp.PointLocator2D(mesh)
-    temperature = np.array([hp.evaluate_h1(h1, t, locator, list(p)).real for p in surface])
+    temperature = np.array([complex(hp.evaluate_h1(h1, t, locator, list(p))) for p in surface])
+    uz = np.asarray(shift[:, 1], dtype=complex) / M_PER_MM
+    if not modulated:
+        return Solution(
+            r_mm=np.asarray(r_nodes),
+            uz_mm=np.real(uz),
+            temperature_k=np.real(temperature),
+            absorbed_w=absorbed,
+            domain_radius_mm=domain_radius_mm,
+            dofs=int(h1.num_dofs),
+        )
     return Solution(
         r_mm=np.asarray(r_nodes),
-        uz_mm=np.real(shift[:, 1]) / M_PER_MM,
-        temperature_k=temperature,
+        uz_mm=np.abs(uz),
+        temperature_k=np.abs(temperature),
         absorbed_w=absorbed,
         domain_radius_mm=domain_radius_mm,
         dofs=int(h1.num_dofs),
+        frequency_hz=frequency_hz,
+        uz_phase_deg=np.degrees(np.angle(uz)),
+        temperature_phase_deg=np.degrees(np.angle(temperature)),
     )
 
 

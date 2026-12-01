@@ -10,6 +10,10 @@ Reference cases (independent of the adapter):
 - R-T2 the surface of a half space heated at a point: u_z(r) = −α (1 + ν) P / (2π κ) · ln r +
   const outside the spot – checked is the slope over ln r (P the absorbed power).
 - a film of the substrate's own material changes nothing; the absorbed power is A · P.
+- R-T3 the thermal wave of a modulated heating under a spot much wider than the diffusion length
+  μ = √(2κ/(ρc ω)): at its centre θ = q/(κσ), σ = (1 − i)/μ – amplitude q μ/(κ√2), phase lag 45°.
+- R-T4 a film on the substrate, modulated: amplitude and phase at the centre against the 1D
+  solution of the layered half space (a 3 × 3 system; the reflection of the effusivities).
 
 Needs hp-FEM with the boundary heat flux and the axisymmetric heat conduction (skips otherwise).
 """
@@ -116,9 +120,80 @@ def test_block_with_a_gaussian_spot_and_with_its_image() -> None:
     )
 
 
+def _layered_1d(film: ad.Layer, sub: ad.Layer, frequency: float, q_w_m2: float) -> complex:
+    """θ at the surface of a film on a half space heated by q at the surface, 1D (SI)."""
+    omega = 2 * math.pi * frequency
+    k1, k2 = film.conductivity, sub.conductivity
+    s1 = (1 - 1j) / math.sqrt(2 * k1 / (film.heat_capacity * omega))
+    s2 = (1 - 1j) / math.sqrt(2 * k2 / (sub.heat_capacity * omega))
+    d = film.thickness_mm * 1e-3
+    a = np.array(
+        [
+            [k1 * s1, -k1 * s1, 0.0],
+            [np.exp(-s1 * d), np.exp(s1 * d), -1.0],
+            [-k1 * s1 * np.exp(-s1 * d), k1 * s1 * np.exp(s1 * d), k2 * s2],
+        ],
+        dtype=complex,
+    )
+    abc = np.linalg.solve(a, np.array([q_w_m2, 0.0, 0.0], dtype=complex))
+    return complex(abc[0] + abc[1])
+
+
+modulated = pytest.mark.skipif(
+    not ad.modulated_available(), reason="hp-FEM without time-harmonic heat conduction (0.8)"
+)
+
+
+@modulated
+def test_r_t3_thermal_wave_under_a_wide_spot() -> None:
+    f, q = 1000.0, 1.0  # Hz, W/mm²
+    mu = SI.diffusion_length_mm(f)  # 0.17 mm
+    a = 8 * mu
+    r = np.linspace(0.0, a, 161)
+    sol = ad.solve([SI], r, np.full_like(r, q), 1.0, a + 6 * mu, spot_mm=a, frequency_hz=f)
+    expected = q * 1e6 * mu * 1e-3 / (SI.conductivity * math.sqrt(2))
+    assert sol.temperature_phase_deg is not None and sol.uz_phase_deg is not None
+    assert sol.temperature_k[0] == pytest.approx(expected, rel=1e-3)
+    assert sol.temperature_phase_deg[0] == pytest.approx(45.0, abs=0.1)
+
+
+@modulated
+def test_r_t4_film_on_a_substrate_modulated() -> None:
+    f, q = 1000.0, 1.0
+    film = ad.Layer("film", 0.05, 10.0, 5e-6, 70e9, 0.3, 2.0e6)  # μ = 0.04 mm
+    mu = SI.diffusion_length_mm(f)
+    a = 8 * mu
+    r = np.linspace(0.0, a, 161)
+    sol = ad.solve([film, SI], r, np.full_like(r, q), 1.0, a + 6 * mu, spot_mm=a, frequency_hz=f)
+    theta = _layered_1d(film, SI, f, q * 1e6)
+    assert sol.temperature_phase_deg is not None
+    assert sol.temperature_k[0] == pytest.approx(abs(theta), rel=2e-3)
+    assert sol.temperature_phase_deg[0] == pytest.approx(math.degrees(np.angle(theta)), abs=0.2)
+
+
+@modulated
+def test_block_modulated() -> None:
+    node = Node(
+        "te",
+        TYPE.type_id,
+        params={"spot_power": 0.01, "spot_radius": 0.05, "points": 41, "frequency": 1000.0},
+    )
+    shared: dict[str, Any] = {}
+    height = _evaluate(node, "height", shared=shared)
+    phase = _evaluate(node, "height_phase", shared=shared)
+    report = _evaluate(node, "report", shared=shared)
+    assert height.heights[20, 20] > 0 and phase.unit == "°"
+    assert "1000 Hz" in phase.title and np.isfinite(phase.image.values).all()
+    assert report["frequency_hz"] == 1000.0
+    assert report["diffusion_length_mm"]["Si"] == pytest.approx(SI.diffusion_length_mm(1000.0))
+    steady = _evaluate(Node("st", TYPE.type_id, params={"points": 11}), "temperature_phase")
+    assert not steady.image.values.any() and "steady" in steady.title
+    with pytest.raises(ExecutionError, match="heat_capacity"):
+        no_c = {k: v for k, v in SILICON.items() if k != "heat_capacity"}
+        _evaluate(Node("te", TYPE.type_id, params={"frequency": 10.0, "stack": [no_c]}), "height")
+
+
 def test_block_errors() -> None:
-    with pytest.raises(ExecutionError, match="TM2"):
-        _evaluate(Node("te", TYPE.type_id, params={"frequency": 10.0}), "height")
     with pytest.raises(ExecutionError, match="substrate"):
         _evaluate(
             Node("te", TYPE.type_id, params={"stack": [dict(SILICON, thickness=1.0)]}), "height"

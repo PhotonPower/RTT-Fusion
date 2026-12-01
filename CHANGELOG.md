@@ -4,6 +4,19 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ## [Unreleased]
 
+### Neu
+
+- **`hpfem.thermoelastic` mit modulierter Heizung** (Konzept #165, Stufe TM2; hp-FEM #168): mit
+  `frequency` > 0 ist die Bestrahlungsstärke die Amplitude einer modulierten Heizung; hp-FEM löst
+  die zeitharmonische Wärmeleitung (komplexe Amplitude), die quasistatische Elastizität nimmt sie
+  als komplexe Temperatur. `height` und `temperature` sind dann Amplituden, die neuen Ausgänge
+  `height_phase` und `temperature_phase` die Phasenverzögerungen (°), `profile` zeigt beide, der
+  Bericht die Diffusionslänge μ = √(2κ/(ρc ω)) je Schicht – die Tiefe, aus der das Signal kommt.
+  Die Schichten brauchen dafür `heat_capacity` (ρc; Silizium als Vorgabe 1,63·10⁶ J/(m³ K)); das
+  Netz löst μ in jeder Schicht auf, das Gebiet reicht 10 μ über den Fleck hinaus. Referenzfälle:
+  R-T3 thermische Welle unter einem breiten Fleck (Amplitude qμ/(κ√2), 45°; auf 1e-3), R-T4 Film
+  auf Substrat gegen die 1D-Schichtlösung (Amplitude 2e-3, Phase 0,2°). Braucht hp-FEM 0.8.
+
 ## [0.8.0] - 2026-12-01
 
 ### Neu

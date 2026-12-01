@@ -56,7 +56,7 @@ NEEDS: dict[str, str] = {
     "fouriergrating; H or S: fieldtracing and a configuration (a table turns fields and spectra "
     "into rays)",
     "fg.stack": "fouriergrating; H or S: also fieldtracing",
-    "hpfem.thermoelastic": "hpfem ≥ 0.7 (boundary heat flux, axisymmetric heat conduction); "
+    "hpfem.thermoelastic": "hpfem ≥ 0.7 (boundary heat flux, axisymmetric heat conduction; ≥ 0.8 for modulated heating); "
     "evaluator in `rtt_fusion.graph.hpfem_thermoelastic`, adapter `adapters.hpfem_thermoelastic` "
     "(steady, axisymmetric; input `heating` an irradiance Image or a Gaussian spot)",
     "hpfem.grating": "hpfem (builds its Jones table from the job, 2 FEM solves per node); "

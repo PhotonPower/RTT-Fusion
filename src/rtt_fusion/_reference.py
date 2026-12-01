@@ -32,6 +32,8 @@ _OPTICS = "nothing (numpy/scipy); H or S on its links: fieldtracing"
 #: type must have an entry (tests/test_llm_reference.py)
 NEEDS: dict[str, str] = {
     "analysis.camera_image": "no evaluator in this package (planned type: `exec.no_evaluator`)",
+    "analysis.camera_noise": "nothing (numpy); evaluator in `rtt_fusion.graph.camera` (linear "
+    "camera model of EMVA 1288: shot, dark, read and quantisation noise, saturation)",
     "biooptomd.layer": "nothing; reads a run directory (`adapters.biooptomd.read_layer`, "
     "manifest `biooptomd-layer.json`); evaluator in `rtt_fusion.graph.datanodes`",
     "bindoptix.time_loop": "nothing itself (meta block; its B from `data.occupancy` needs "

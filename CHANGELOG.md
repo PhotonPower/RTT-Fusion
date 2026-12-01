@@ -8,6 +8,24 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ### Neu
 
+- **Block `analysis.camera_noise`** (#174): das Kamerasignal mit Rauschen aus einem Bild der
+  Bestrahlungsstärke, damit ein Workflow eine Nachweisgrenze liefert und nicht nur den
+  systematischen Fehler. Lineares Kameramodell nach EMVA Standard 1288 (Release 4.0 Linear):
+  Photonen μ_p = A E t λ/(h c) je Pixel (A aus dem Raster des Bildes oder `pixel_mm`, λ als
+  Parameter – das Bild trägt keine Wellenlänge), Elektronen η μ_p plus Dunkelsignal, Schrot- und
+  Dunkelstromrauschen Poisson-verteilt, Abschneiden an der Sättigungskapazität, Ausleserauschen
+  normalverteilt, wahlweise Digitalwerte (Offset, e⁻ je DN, Bittiefe, Rundung, ADC-Bereich) und
+  Mittelung über `frames` Bilder. Abgeschnittene Pixel stehen im `note`. Eingang `irradiance`,
+  Ausgänge `image` (e⁻ oder DN), `sigma` (Standardabweichung je Pixel aus dem Modell) und `report`
+  (mittleres Signal, SNR, Sättigungsanteil, absolute Empfindlichkeitsschwelle μ_p.min bei SNR = 1
+  und die Bestrahlungsstärke dazu). `noise` = `sample` zieht eine Realisierung aus `seed` und
+  einem Hash des Eingangsbilds (jede Stellung eines Sweeps zieht unabhängig und reproduzierbar),
+  `expectation` gibt den Erwartungswert ohne Zufall. `imaging.Image` hat dafür das Feld `unit`
+  (leer: W/mm²), `display.image` zeigt es an, `meta.replicates` behält es im Mittel. Tests CN1–CN9:
+  Mittelwert und Varianz gegen das Modell (Toleranz fünf Standardfehler), Photonentransferkurve
+  mit Steigung 1, Mittelung, Sättigung, Dunkelbild, Determinismus, Erwartungswert,
+  Nachweisgrenze (Gl. 26), Kette Quelle → Detektor → Rauschen → Anzeige.
+
 - **Eingang `height` am Spiegel** (#173): Eine Höhenkarte – die Verformung aus
   `hpfem.thermoelastic` oder eine gemessene Topografie – liegt auf der Fläche eines `rtt.mirror`
   (zusätzlicher `grid_sag`-Term; eine vorhandene Form bleibt). Damit rechnet die Kette Heizung →

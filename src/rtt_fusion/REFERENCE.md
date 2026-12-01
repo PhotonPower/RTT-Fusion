@@ -596,7 +596,7 @@ Generated from the registry by `tools/gen_llm_reference.py`; do not edit by hand
 `python -m rtt_fusion.reference --blocks --live` prints it from the installed registry.
 
 <!-- BEGIN GENERATED: block catalogue (python tools/gen_llm_reference.py) -->
-45 block types. Per type: category and description; needs (optional packages); native = representations the evaluator computes in (the executor converts the rest at its ports); sockets as `name` in|out light:<accepted representations>[@side] or data:<type> (blocks of category source/domain/splitter/detector also get the data input `pose`, type drive); ports as name(in socket→out socket), the names `Model.connect` and branch steps use; through = output ← inputs it depends on; `param name type = default [unit] range of options – description`.
+46 block types. Per type: category and description; needs (optional packages); native = representations the evaluator computes in (the executor converts the rest at its ports); sockets as `name` in|out light:<accepted representations>[@side] or data:<type> (blocks of category source/domain/splitter/detector also get the data input `pose`, type drive); ports as name(in socket→out socket), the names `Model.connect` and branch steps use; through = output ← inputs it depends on; `param name type = default [unit] range of options – description`.
 
 ### analysis.camera_image
 analysis: Irradiance image of a detector with many rays.
@@ -605,6 +605,25 @@ analysis: Irradiance image of a detector with many rays.
 - ports: in(in→·)
 - param `rays` integer = 200000 range 1000… – rays per field and wavelength
 - param `pixels` integer = 512 range 16…8192
+
+### analysis.camera_noise
+analysis: Camera signal with shot, dark, read and quantisation noise and saturation (linear model of EMVA 1288) from an irradiance image; a detection limit.
+- needs: nothing (numpy); evaluator in `rtt_fusion.graph.camera` (linear camera model of EMVA 1288: shot, dark, read and quantisation noise, saturation); native: – (data block, no light)
+- sockets: `irradiance` in data:result; `image` out data:result; `sigma` out data:result; `report` out data:result
+- param `exposure_s` number = 0.001 [s] range 0… – exposure time
+- param `wavelength_um` number = 0.55 [µm] range 1e-06… – photon energy h c/λ (the image keeps no wavelength)
+- param `pixel_mm` numbers = [] [mm] – pixel size [p] or [pu, pv]; empty: the pixel of the image grid
+- param `quantum_efficiency` number = 0.6 range 0…1 – total quantum efficiency η (fill factor included)
+- param `full_well_e` number = 10000.0 [e⁻] range 1… – full-well capacity: the charge is clipped there
+- param `read_noise_e` number = 5.0 [e⁻ rms] range 0… – read noise σ_r (normal)
+- param `dark_current_e_s` number = 10.0 [e⁻/s] range 0… – dark current μ_I (Poisson, like the light)
+- param `unit` choice = "electrons" of electrons|DN
+- param `bits` integer = 12 range 1…32 – bit depth
+- param `electrons_per_dn` number = 0.0 [e⁻/DN] range 0… – 1/K; 0: the full well fills the ADC range above the offset
+- param `offset_dn` number = 0.0 [DN] range 0… – dark offset; a few σ_d/K keep the noise at zero light above 0 DN
+- param `frames` integer = 1 range 1…100000 – independent frames averaged
+- param `noise` choice = "sample" of sample|expectation – sample: one realisation from the seed; expectation: no random numbers
+- param `seed` integer = 0 range 0… – seed of the realisation
 
 ### bindoptix.signal
 analysis: Detected photon rate per receptor, spot, time and detector region (BindOptiX signal model from F, M, Q, B).

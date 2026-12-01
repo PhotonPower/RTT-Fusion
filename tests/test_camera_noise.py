@@ -78,7 +78,7 @@ def run(image: Image, socket: str = "image", **kw: Any) -> Any:
     return camera.camera_noise(Context(g), node, socket, {"irradiance": [image]})
 
 
-def assert_mean_var(values: np.ndarray, mean: float, var: float) -> None:
+def assert_mean_var(values: np.ndarray[Any, Any], mean: float, var: float) -> None:
     m = values.size
     assert values.mean() == pytest.approx(mean, abs=5 * math.sqrt(var / m))
     assert values.var() == pytest.approx(var, rel=5 * math.sqrt(2 / m))

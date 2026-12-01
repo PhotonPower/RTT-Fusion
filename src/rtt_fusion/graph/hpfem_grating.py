@@ -53,6 +53,7 @@ from rtt_fusion.graph.model import (
     Node,
     NodeType,
     ParamSpec,
+    data_in,
     light_in,
     light_out,
 )
@@ -181,6 +182,10 @@ def hpfem_grating(ctx: Context, node: Node, socket: str, inputs: dict[str, Any])
     return list(rays_through(ctx, node, inputs.get("in", []), table_for, True))
 
 
+#: the input a meta block's drive links into: the block moves along its normal (R19b, like a
+#: mirror); its pose input (R26) moves it rigidly – both by moving the surface it replaced
+DRIVE = data_in("drive", "drive", "drive")
+
 TYPE = NodeType(
     "hpfem.grating",
     Category.SPLITTER,
@@ -188,8 +193,17 @@ TYPE = NodeType(
         light_in("in", "RHS", "front"),
         light_out("out", "RHS", "front", label="orders"),
         light_out("back_out", "RHS", "back", label="transmitted orders"),
+        DRIVE,
     ),
     (
+        ParamSpec(
+            "drive",
+            "number",
+            0.0,
+            unit="mm",
+            description="shift along the surface normal (set by a meta block's drive, e.g. a "
+            "z-scan): moves the replaced surface, the solution stays",
+        ),
         ParamSpec(
             "job",
             "file",
@@ -253,6 +267,7 @@ TYPE = NodeType(
     port_frames=port_frames,
     description="Periodic sample computed by hp-FEM (finite elements): diffraction orders as "
     "channels",
+    extra_sockets=(DRIVE,),  # documents whose blocks stored their sockets before
 )
 
 hpfem_grating.representations = frozenset("R")  # type: ignore[attr-defined]

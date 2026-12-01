@@ -95,22 +95,58 @@ def _passed(rec: Any) -> Any:
     return (np.asarray(rec.count) == rec.slots) & (np.asarray(rec.lost_at) == -1)
 
 
-def _offsets(ctx: Context) -> dict[str, list[float]]:
-    """Shifts of Raytatouille blocks per surface id (mm, frame of the parent assembly): the
-    parameter `offset`, plus `drive` (set by a phase shifter linked to the block) along the
-    block's surface normal (its local +z)."""
-    out: dict[str, list[float]] = {}
-    for n in ctx.graph.nodes.values():
-        if not n.type_id.startswith("rtt.") or n.muted:
+def _foreign_surfaces(ctx: Context, node: Node) -> list[str]:
+    """The Raytatouille surfaces a block of another kind replaced (a grating as the sample): the
+    events its place takes in the paths of the system (`_events_of_blocks`, before any offset)."""
+    found: list[str] = []
+    paths = ctx.graph.meta.get("paths", {})
+    d = _base_json(ctx)
+    for name, blocks in paths.items():
+        if node.id not in blocks or not any(p.get("name") == name for p in d.get("paths", [])):
             continue
+        groups = _events_of_blocks(ctx, name, d)
+        for e in groups[blocks.index(node.id)]:
+            if str(e["surface"]) not in found:
+                found.append(str(e["surface"]))
+    if not found:
+        raise ExecutionError(
+            "exec.param", "the block replaces no Raytatouille surface it could move", node.id
+        )
+    return found
+
+
+def _block_surfaces(ctx: Context, node: Node) -> list[str]:
+    """The surfaces a block moves: a Raytatouille block's own, a replacing block's replaced."""
+    if node.type_id.startswith("rtt."):
+        return [str(s) for s in node.params.get("surfaces", [])]
+    return _foreign_surfaces(ctx, node)
+
+
+def _offsets(ctx: Context) -> dict[str, list[float]]:
+    """Shifts of blocks per surface id (mm, frame of the parent assembly): the parameter
+    `offset`, plus `drive` (set by a phase shifter linked to the block) along the block's
+    surface normal (its local +z). A block that replaced a Raytatouille block (a grating as the
+    sample, `fg.grating`, `hpfem.grating`) moves the surfaces it replaced: its solution does not
+    depend on where it stands, the light's path to it and back does. A block an actuator carries
+    (`keep_pose`) is placed by the stage and moves nothing here."""
+    out: dict[str, list[float]] = {}
+    on_paths = {b for blocks in ctx.graph.meta.get("paths", {}).values() for b in blocks}
+    for n in ctx.graph.nodes.values():
+        if n.muted:
+            continue
+        own = n.type_id.startswith("rtt.")
+        drive = float(n.params.get("drive", 0.0) or 0.0)
+        if not own and (drive == 0.0 or n.id not in on_paths or n.params.get("keep_pose")):
+            continue  # a carried block (keep_pose) is placed by its stage, not by its surface
         offset = np.asarray(
             ([float(v) for v in (n.params.get("offset") or [])] + [0.0, 0.0, 0.0])[:3]
+            if own
+            else [0.0, 0.0, 0.0]
         )
-        drive = float(n.params.get("drive", 0.0) or 0.0)
         if drive != 0.0:
             offset = offset + drive * _normal_in_parent(ctx, n)
         if np.any(np.abs(offset) > 0):
-            for s in n.params.get("surfaces", []):
+            for s in _block_surfaces(ctx, n):
                 out[str(s)] = [float(v) for v in offset]
     return out
 
@@ -190,7 +226,7 @@ def _normal_in_parent(ctx: Context, node: Node) -> Any:
     import raytatouille as rt
 
     cache = ctx.shared.setdefault("drive_normals", {})
-    surfaces = [str(s) for s in node.params.get("surfaces", [])]
+    surfaces = _block_surfaces(ctx, node)
     if not surfaces:
         raise ExecutionError("exec.param", "drive: the block has no surface", node.id)
     key = surfaces[0]
@@ -231,16 +267,54 @@ def _system_json(ctx: Context) -> dict[str, Any]:
 
 
 def _rigid(ctx: Context) -> dict[str, list[float]]:
-    """Pose offsets of Raytatouille blocks (six values in the block's local frame) by the
-    location of the block's node in the model tree."""
+    """Pose offsets of blocks (six values in the block's local frame) by the location of the
+    block's node in the model tree; a block that replaced a Raytatouille block moves the element
+    that holds the surfaces it replaced."""
     out: dict[str, list[float]] = {}
+    on_paths = {b for blocks in ctx.graph.meta.get("paths", {}).values() for b in blocks}
     for n in ctx.graph.nodes.values():
-        if not n.type_id.startswith("rtt.") or n.muted or "@" in n.id:
+        if n.muted or "@" in n.id:
             continue
+        own = n.type_id.startswith("rtt.")
+        if not own and (n.id not in on_paths or n.params.get("keep_pose")):
+            continue  # a carried block (keep_pose): its stage moves it, the move counts once
         o = offset_of(n)
         if np.any(o):
-            out[str(n.params.get("location", ""))] = [float(v) for v in o]
+            location = (
+                str(n.params.get("location", ""))
+                if own
+                else _location_of(_base_json(ctx), _foreign_surfaces(ctx, n), n.id)
+            )
+            out[location] = [float(v) for v in o]
     return out
+
+
+def _location_of(d: dict[str, Any], surfaces: list[str], node_id: str) -> str:
+    """The location ("/root/children/i/...") of the innermost element that holds all `surfaces`."""
+    wanted = set(surfaces)
+    best = ""
+
+    def held(t: dict[str, Any]) -> set[str]:
+        out = {str(s.get("id")) for s in t.get("surfaces", []) if isinstance(s, dict)}
+        for c in t.get("children", []):
+            if isinstance(c, dict):
+                out |= held(c)
+        return out
+
+    def visit(t: dict[str, Any], location: str) -> None:
+        nonlocal best
+        if wanted <= held(t):
+            best = location
+            for i, c in enumerate(t.get("children", [])):
+                if isinstance(c, dict):
+                    visit(c, f"{location}/children/{i}")
+
+    visit(d["root"], "/root")
+    if not best or best == "/root":
+        raise ExecutionError(
+            "exec.pose", "the surfaces the block replaced are no element of their own", node_id
+        )
+    return best
 
 
 def _variation(ctx: Context) -> str:

@@ -478,7 +478,10 @@ print(ex.calls)   # evaluator calls per output: only blocks behind mB were recom
 
 Instead of `parameter`, link the meta block: `g.connect(("sweep", "drive"), ("mB", "drive"))` and
 `g.connect(("cam", "image"), ("sweep", "observe"))`; with a `pose` input the drive moves the
-offset `component` (dx … rz). `meta.replicates` averages images; `meta.optimise` searches
+offset `component` (dx … rz). A block that replaced a Raytatouille block (`fg.grating`,
+`hpfem.grating` as the sample) has the same `drive` input and moves the surface it replaced – a
+z-scan of a rigorous sample; its table / field operator is reused (it does not depend on the
+position), unless an actuator carries it (`keep_pose`). `meta.replicates` averages images; `meta.optimise` searches
 `bounds` for `goal` maximum/minimum.
 
 
@@ -718,9 +721,10 @@ data: Emitter response table M of a planar stack for BindOptiX (decay, radiative
 ### fg.grating
 splitter: Periodic sample (FourierGrating table): diffraction orders as channels.
 - needs: `table`/`table_data` (Jones table): nothing for rays, the optional C++ extension `rtt_fusion._diffraction` speeds them up; `fouriergrating`/`config`: fouriergrating; H or S: fieldtracing and a configuration (a table turns fields and spectra into rays); native: HRS
-- sockets: `in` in light:HRS@front; `out` out light:HRS@front; `back_out` out light:HRS@back
+- sockets: `in` in light:HRS@front; `out` out light:HRS@front; `back_out` out light:HRS@back; `drive` in data:drive; `drive` in data:drive
 - ports: front(in→out); back(·→back_out)
 - through: out ← in; back_out ← in
+- param `drive` number = 0.0 [mm] – shift along the surface normal (set by a meta block's drive, e.g. a z-scan): moves the replaced surface, the solution stays
 - param `table` file = "" – Jones table (raytatouille-result file); Check workflow stores it in the block (table_data) and clears the path
 - param `fouriergrating` file = "" – FourierGrating configuration: the block builds its table around the rays (R) or computes every plane wave of a field (H); Check workflow stores it in the block (config) and clears the path
 - param `config` data = {} – the FourierGrating configuration held by the block (before the file)
@@ -802,9 +806,10 @@ domain: Group (R28): a sub-model with variants; in the socket form it keeps the 
 ### hpfem.grating
 splitter: Periodic sample computed by hp-FEM (finite elements): diffraction orders as channels.
 - needs: hpfem (builds its Jones table from the job, 2 FEM solves per node); evaluator in `rtt_fusion.graph.hpfem_grating`; H or S arrive as rays (fieldtracing for the conversion); native: R
-- sockets: `in` in light:HRS@front; `out` out light:HRS@front; `back_out` out light:HRS@back
+- sockets: `in` in light:HRS@front; `out` out light:HRS@front; `back_out` out light:HRS@back; `drive` in data:drive; `drive` in data:drive
 - ports: front(in→out); back(·→back_out)
 - through: out ← in; back_out ← in
+- param `drive` number = 0.0 [mm] – shift along the surface normal (set by a meta block's drive, e.g. a z-scan): moves the replaced surface, the solution stays
 - param `job` file = "" – hp-FEM job (JSON, problem 'grating'): cell, mesh, materials, stack and solver; Check workflow stores it in the block (job_data) and clears the path
 - param `job_data` data = {} – the hp-FEM job held by the block (before the file)
 - param `side` choice = "reflected" of reflected|transmitted – the orders at out; back_out always gives the transmitted orders

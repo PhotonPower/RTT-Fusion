@@ -29,6 +29,10 @@ TWO_SIDED = (
     light_in("back_in", side="back", label="back in"),
     light_out("front_out", side="front", label="front out"),
 )
+#: a height map laid onto a block's Raytatouille surface (#173): the deformation of the sample
+#: (`hpfem.thermoelastic`) or a measured topography; heights towards the incident light, mm
+HEIGHT_INPUT = data_in("height", "height_map", "height")
+
 TWO_SIDED_THROUGH = (("back_out", ("front_in",)), ("front_out", ("back_in",)))
 
 
@@ -242,10 +246,25 @@ def builtin_registry() -> NodeTypeRegistry:
                     unit="mm",
                     description="shift along the surface normal (set by a phase shifter's drive)",
                 ),
+                ParamSpec(
+                    "height_offset",
+                    "point",
+                    [0.0, 0.0],
+                    unit="mm",
+                    description="where the centre of a height map at the input height lies on the "
+                    "surface (local x, y)",
+                ),
+                ParamSpec(
+                    "height_outside",
+                    "choice",
+                    "zero",
+                    options=("zero", "edge"),
+                    description="the height beyond the map: 0 or the value at its edge",
+                ),
             ),
             (("out", ("in",)),),
             dynamic_sockets=True,
-            extra_sockets=(data_in("drive", "drive", "drive"),),
+            extra_sockets=(data_in("drive", "drive", "drive"), HEIGHT_INPUT),
             ports=(PortSpec("front", "in", "out", "front"),),
             description="Mirror (one surface, reflecting)",
         )

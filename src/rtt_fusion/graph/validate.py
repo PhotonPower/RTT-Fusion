@@ -61,11 +61,18 @@ CARRIED = ("rtt", "runs")
 
 
 def node_through(node: Node, registry: NodeTypeRegistry) -> dict[str, tuple[str, ...]]:
-    """Internal dependencies output -> inputs; default: every output on every light input."""
+    """Internal dependencies output -> inputs; default: every output on every light input. A
+    Raytatouille block with the surface input `height` (#173): every output also depends on it
+    (the map changes the surface the light meets)."""
     t = registry.get(node.type_id)
     pairs = node.through or (t.through if t is not None else ())
     if pairs:
-        return dict(pairs)
+        out = dict(pairs)
+        if node.type_id.startswith("rtt.") and any(
+            s.name == "height" and s.direction is Direction.IN for s in node_sockets(node, registry)
+        ):
+            out = {o: ins if "height" in ins else (*ins, "height") for o, ins in out.items()}
+        return out
     sockets = node_sockets(node, registry)
     ins = tuple(s.name for s in sockets if s.direction is Direction.IN)
     return {s.name: ins for s in sockets if s.direction is Direction.OUT}

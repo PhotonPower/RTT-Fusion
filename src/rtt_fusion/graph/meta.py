@@ -194,6 +194,7 @@ def replicates(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) ->
             images[0].extent,
             float(np.mean([i.ray_power for i in images])),
             list(dict.fromkeys(groups)),
+            unit=images[0].unit,
         )
     elif out.measures:
         out.mean = float(np.mean(out.measures))

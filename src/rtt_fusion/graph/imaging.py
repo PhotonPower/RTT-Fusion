@@ -38,7 +38,8 @@ from rtt_fusion.graph.light import CoherenceKey, Plane, RayBundle
 
 @dataclass
 class Image:
-    """Detector image: values[j, i] at (u_i, v_j), W/mm²; extent (u0, u1, v0, v1) in mm."""
+    """Detector image: values[j, i] at (u_i, v_j), W/mm² (or `unit`); extent (u0, u1, v0, v1)
+    in mm."""
 
     values: FloatArray
     extent: tuple[float, float, float, float]
@@ -47,6 +48,9 @@ class Image:
     #: a warning for the user, empty if none: the light covers too few pixel centres – the field
     #: is sampled there, so a spot smaller than a few pixels is missed (partly or wholly)
     note: str = ""
+    #: what the values hold if not an irradiance in W/mm² (empty), e.g. "e⁻" or "DN" of a camera
+    #: signal (`analysis.camera_noise`); `power` has no meaning then
+    unit: str = ""
 
     @property
     def pixel_area(self) -> float:

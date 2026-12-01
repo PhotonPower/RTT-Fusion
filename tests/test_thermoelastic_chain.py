@@ -28,10 +28,18 @@ rt = pytest.importorskip("raytatouille")
 from rtt_fusion.adapters import hpfem_thermoelastic as ad  # noqa: E402
 
 if not ad.available():
-    pytest.skip("hp-FEM without boundary heat flux / axisymmetric heat (0.7)", allow_module_level=True)
+    pytest.skip(
+        "hp-FEM without boundary heat flux / axisymmetric heat (0.7)", allow_module_level=True
+    )
 
-from rtt_fusion.graph import Graph, Node, builtin_registry, graph_from_raytatouille  # noqa: E402
-from rtt_fusion.graph import hpfem_thermoelastic, validate  # noqa: E402
+from rtt_fusion.graph import (  # noqa: E402  # noqa: E402
+    Graph,
+    Node,
+    builtin_registry,
+    graph_from_raytatouille,
+    hpfem_thermoelastic,
+    validate,
+)
 from rtt_fusion.graph.backend_rtt import EVALUATORS  # noqa: E402
 from rtt_fusion.graph.execute import Executor  # noqa: E402
 
@@ -116,5 +124,6 @@ def test_the_heated_sample_is_recovered_from_the_interferogram() -> None:
         float(np.sqrt(np.mean((sign * recovered[inside] - expected[inside]) ** 2)))
         for sign in (1.0, -1.0)
     )
-    # the issue asks for < 1 nm; measured 0.04 nm against a 24 nm bulge – 0.2 nm keeps regressions visible
+    # the issue asks for < 1 nm; measured 0.04 nm against a 24 nm bulge – 0.2 nm keeps
+    # regressions visible
     assert rms * 1e6 < 0.2, f"{rms * 1e6:.3f} nm RMS against a {peak * 1e6:.1f} nm bulge"

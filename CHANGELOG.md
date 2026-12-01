@@ -4,6 +4,8 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-01
+
 ### Behoben
 
 - **Ein- und Ausgang gleichen Namens** (Raytatouille Fusion #216): `find_cycle` führt Ein- und

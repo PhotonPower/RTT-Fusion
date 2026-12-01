@@ -7,6 +7,6 @@ fieldtracing @ git+https://github.com/PhotonPower/Fieldtracing.git@ea6da7b2d457e
 raytatouille @ git+https://github.com/PhotonPower/Raytatouille.git@708b6dda655a4bd0f20fb9f34b51c61d51761590
 cliffordbem @ git+https://github.com/PhotonPower/CliffordBem.git@41e64e627b82f96766c7cfe4f7d663864a5e5cfe
 # hpfem needs BLAS/LAPACK to build; specklebem pybind11 < 3 (constraints-modules.txt)
-hpfem @ git+https://github.com/PhotonPower/hp-FEM.git@dce07d5d5cc52681715044310c03a10c088d20e7
+hpfem @ git+https://github.com/PhotonPower/hp-FEM.git@0c92f9932ff724cd72149388ab487516a77a5001
 gmsh
 specklebem @ git+https://github.com/PhotonPower/SpeckleBem.git@4f04efe26b71f95122ff58cc7589641ba7e8b28f#subdirectory=python

@@ -4,6 +4,8 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-01
+
 ### Neu
 
 - **Strenge Proben bewegen**: Ein Block, der eine Raytatouille-Fläche ersetzt (`fg.grating`,
@@ -16,6 +18,34 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
   (`keep_pose`), bewegt sich weiter nur mit dem Aktuator. Tests: das bewegte Spiegelgitter ist der
   bewegte Spiegel (Strahlen und Felder), ein Phasengitter außerhalb des Fokus ist das Gitter im
   Fokus mit der Phase der Bewegung in seiner Tabelle (Talbot), ein Sweep fährt die Gitterprobe.
+- **Block `hpfem.thermoelastic`** (Konzept #165, Stufe TM1; Linnik-Mikro-Dilatometer): die
+  thermoelastische Verformung einer laserbeheizten Probe mit hp-FEM – stationär, achsensymmetrisch,
+  Schichtstapel (`stack`, das letzte Element das Substrat). Eingang `heating`: die
+  Bestrahlungsstärke des Heizlasers auf der Probe (Image eines Detektors des Heizpfads; ohne ihn ein
+  Gauß-Fleck aus `spot_power`, `spot_radius`), absorbiert als Wärmestrom in die Probe
+  (`absorptance`). Ausgänge: `height` (Verschiebung der Oberfläche zum Licht als Höhenkarte auf dem
+  Raster des Heizbilds), `temperature` (K), `profile` (u_z und ΔT über r), `report`. Adapter
+  `adapters/hpfem_thermoelastic.py` (alle Umrechnungen mm ↔ m, W/mm² ↔ W/m²); braucht hp-FEM mit
+  Randwärmestrom und achsensymmetrischer Wärmeleitung (hp-FEM #257, Vorschläge #166, #167).
+  Referenzfälle: R-T1 Kreisscheibe auf dem Halbraum (Mitte q_s a/κ, auf 0,5 %), R-T2 Steigung von
+  u_z über ln r = −α (1 + ν) P/(2π κ) (auf 1 %), Film aus Substratmaterial ändert nichts, Gauß-Fleck
+  als Bild = als Parameter. Modulierte Heizung, Lunker und 3D folgen mit TM2/TM3.
+
+### Behoben
+
+- **Interferometer mit ersetzter Probe interferiert wieder** (#170): Ein Pfad durch einen
+  Fremdblock (`fg.grating`, `hpfem.grating` als Probe) führt das Licht der unpolarisierten Quelle
+  als zwei Eingangspolarisationen (Schlüssel 0 und 1), ein reiner Raytatouille-Pfad führte Strahlen
+  als eine skalare Gruppe (Schlüssel 0, fest x̂) – und den Rahmen der beiden Polarisationen legte
+  die Achse fest, die am wenigsten parallel zum Strahl ist, die zwischen Feldpunkten springt. Bei
+  außeraxialer Quelle (EHT mit schiefer Köhler-Beleuchtung) trug das Licht beider Arme am
+  Polarisator verschiedene Schlüssel: kein Interferenzterm, keine Streifen. Jetzt ein Rahmen für
+  alle Pfade und Feldpunkte (x̂ quer zum Strahl, ŷ nur bei einem Strahl fast längs x), und reine
+  Pfade laufen mit zwei Polarisationen und Polarisations-Raytracing, sobald ein Pfad einen
+  Fremdblock enthält (sonst unverändert). Referenzfall: Michelson, Testspiegel durch eine Tabelle
+  J = −I ersetzt, gibt das Bild des Spiegels für Feldpunkte auf der Achse, längs x, längs y und
+  schräg (auf 1e-9; vorher 15 % bzw. 50 % daneben); mit J = −diag(a, b) interferiert jede
+  Polarisation mit ihrem Partner.
 
 ## [0.7.1] - 2026-12-01
 
@@ -368,7 +398,6 @@ für BindOptiX und die Zeitschleife.
   (Fernfeld 1e−12), Spiegel = Spiegeldipol (Fehler wie 1/|n|, < 1e−4 bei n = i·10⁵), Nahfeld-Rate
   = abgestrahlte Leistung ohne Verluste (1e−9), Gold absorbiert, Quadratur konvergiert (1e−6),
   Leistung des Winkelspektrums = Fluss ins Glas (1e−6).
-
 
 - **BindOptiX als Datenknoten** (D13 Schritt 3, RTT-Fusion#106): Block `bindoptix.signal`
   (Eingänge `excitation` F, `response` M, `dipoles` Q, `occupancy` B; Ausgang `rates`) rechnet mit

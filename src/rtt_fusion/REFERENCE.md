@@ -596,7 +596,7 @@ Generated from the registry by `tools/gen_llm_reference.py`; do not edit by hand
 `python -m rtt_fusion.reference --blocks --live` prints it from the installed registry.
 
 <!-- BEGIN GENERATED: block catalogue (python tools/gen_llm_reference.py) -->
-44 block types. Per type: category and description; needs (optional packages); native = representations the evaluator computes in (the executor converts the rest at its ports); sockets as `name` in|out light:<accepted representations>[@side] or data:<type> (blocks of category source/domain/splitter/detector also get the data input `pose`, type drive); ports as name(in socket→out socket), the names `Model.connect` and branch steps use; through = output ← inputs it depends on; `param name type = default [unit] range of options – description`.
+45 block types. Per type: category and description; needs (optional packages); native = representations the evaluator computes in (the executor converts the rest at its ports); sockets as `name` in|out light:<accepted representations>[@side] or data:<type> (blocks of category source/domain/splitter/detector also get the data input `pose`, type drive); ports as name(in socket→out socket), the names `Model.connect` and branch steps use; through = output ← inputs it depends on; `param name type = default [unit] range of options – description`.
 
 ### analysis.camera_image
 analysis: Irradiance image of a detector with many rays.
@@ -820,6 +820,21 @@ splitter: Periodic sample computed by hp-FEM (finite elements): diffraction orde
 - param `point` point = [0.0, 0.0, 0.0] [mm] – top of the grating
 - param `normal` point = [0.0, 0.0, 1.0]
 - param `grating_vector` point = [1.0, 0.0, 0.0] – local x (the job's x), ⟂ lines
+
+### hpfem.thermoelastic
+data: Thermoelastic deformation of a laser-heated sample (hp-FEM, axisymmetric, steady).
+- needs: hpfem ≥ 0.7 (boundary heat flux, axisymmetric heat conduction); evaluator in `rtt_fusion.graph.hpfem_thermoelastic`, adapter `adapters.hpfem_thermoelastic` (steady, axisymmetric; input `heating` an irradiance Image or a Gaussian spot); native: – (data block, no light)
+- sockets: `heating` in data:result; `height` out data:height_map; `temperature` out data:result; `profile` out data:result; `report` out data:result
+- param `stack` data = […] (see `registry.get(...).params`) – layers from the top down: name, thickness (mm; 0 for the substrate, the last one), conductivity (W/(m K)), expansion (1/K), youngs_modulus (Pa), poisson_ratio
+- param `absorptance` number = 0.65 range 0…1 – share of the heating irradiance the surface absorbs (1 − R)
+- param `spot_power` number = 0.01 [W] range 0… – power of a Gaussian heating spot (without a heating input)
+- param `spot_radius` number = 0.05 [mm] range 1e-06… – 1/e² radius of the Gaussian heating spot (without a heating input)
+- param `frequency` number = 0.0 [Hz] range 0… – modulation of the heating; 0: steady (stage TM1 – modulated with TM2)
+- param `domain_radius` number = 0.0 [mm] range 0… – radius and depth of the computed domain (heat sink there); 0: 100 × the spot
+- param `order` integer = 3 range 1…8 – polynomial order
+- param `cells_per_spot` integer = 12 range 2…200 – cells across the heated spot (the mesh grows outside)
+- param `points` integer = 101 range 3…2001 – grid of the outputs without a heating input (points per edge)
+- param `size` number = 0.0 [mm] range 0… – edge of the output grid without a heating input; 0: 6 × the spot radius
 
 ### meta.optimise
 meta: Optimisation of one parameter for the extremum of a measure.

@@ -676,6 +676,39 @@ def detector(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) -> A
     )
 
 
+def _input_polarisations(k0: Any) -> tuple[Any, Any]:
+    """The two input polarisations of an unpolarised source, transverse to the mean start
+    direction k0: x̂ made transverse (ŷ when the beam runs nearly along x) and k0 × that. One rule
+    for every path and field point of a source, so that the groups of different paths – a
+    reference arm and a measuring arm with a replaced sample – carry the same polarisation under
+    the same key and interfere (#170; the axis least parallel to the beam switched between field
+    points)."""
+    k0 = np.asarray(k0, dtype=float)
+    k0 = k0 / np.linalg.norm(k0)
+    seed = np.array([1.0, 0.0, 0.0]) if abs(k0[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+    x = seed - k0 * float(k0 @ seed)
+    x = x / np.linalg.norm(x)
+    return x, np.cross(k0, x)
+
+
+def _polarised(ctx: Context) -> bool:
+    """True if a path of the system runs through a block of another kind (a replaced sample):
+    its light goes as two input polarisations (keys 0 and 1, with the polarisation ray tracing),
+    and so must that of the pure paths, or the arms would not interfere (#170)."""
+    cached = ctx.shared.get("polarised_paths")
+    paths = ctx.graph.meta.get("paths", {})
+    key = json.dumps(paths, sort_keys=True)
+    if cached is not None and cached[0] == key:
+        return bool(cached[1])
+    value = any(
+        b in ctx.graph.nodes and not ctx.graph.nodes[b].type_id.startswith("rtt.")
+        for blocks in paths.values()
+        for b in blocks
+    )
+    ctx.shared["polarised_paths"] = (key, value)
+    return value
+
+
 def _path_light(
     ctx: Context,
     node: Node,
@@ -710,14 +743,17 @@ def _path_light(
     pupil = np.stack([np.asarray(rays.pupil_x), np.asarray(rays.pupil_y)], -1).copy()
     apod = np.exp(-np.sum(pupil * pupil, axis=1) / waist**2) if waist > 0 else np.ones(len(pupil))
     apod = _weighted(apod, group_weight)
+    polarised = not fields_wanted and _polarised(ctx)
     _, rec = rt.trace.trace(
         compiled,
         rays,
         path=path,
         record_path=True,
         max_recorded_rays=max(rays.size, 1),
-        polarization=fields_wanted,
+        polarization=fields_wanted or polarised,
     )
+    if polarised:
+        return _polarised_rays(ctx, node, compiled, layouts, rec, pupil, apod, path, field, wl), []
     if fields_wanted:
         try:
             return [], _fields(rec, pupil, compiled, layouts, path, field, wl, apod)
@@ -743,6 +779,61 @@ def _path_light(
         path=(path,),
     )
     return [bundle], []
+
+
+def _polarised_rays(
+    ctx: Context,
+    node: Node,
+    compiled: Any,
+    layouts: list[Any],
+    rec: Any,
+    pupil: Any,
+    apod: Any,
+    path: str,
+    field: int,
+    wl: int,
+) -> list[RayBundle]:
+    """The rays of a pure path at the detector as two input polarisations (keys 0 and 1, the
+    frame of `_input_polarisations`), each with half the power and its polarisation ray-tracing
+    matrix – as the light of a path through a replaced block, so both interfere (#170). The
+    weight carries the unpolarised transmission; the matrix the polarisation-dependent part, so
+    the weight is divided by the mean of the two (as in `_split_path`)."""
+    reached = _passed(rec)
+    if not np.any(reached):
+        _dark(ctx, node, path, field, wl)
+        return []
+    idx = np.asarray(rec.ray_indices)
+    rows = np.flatnonzero(reached)
+    last = rec.slots - 1
+    direction = np.asarray(rec.direction)
+    prt = np.asarray(rec.prt)[rows, last]
+    k_last = direction[rows, last]
+    p_t = prt - np.einsum("ni,nj,njk->nik", k_last, k_last, prt)
+    norm = 0.5 * np.sum(np.abs(p_t) ** 2, axis=(1, 2))
+    weight = np.asarray(rec.weight)[rows, last]
+    s = np.where(norm > 0, weight / np.where(norm > 0, norm, 1.0), 0.0)
+    x, y = _input_polarisations(direction[rows, 0].mean(axis=0))
+    base = RayBundle(
+        key=CoherenceKey("source", field, wl, 0),
+        wavelength_um=float(compiled.wavelengths_um[wl]),
+        position=np.asarray(rec.position)[rows, last],
+        direction=k_last,
+        opl=np.asarray(rec.opl)[rows, last] + _start_opl(rec, rows, _object_index(compiled, wl)),
+        amplitude=(np.sqrt(np.clip(s / 2.0, 0.0, None)) * np.asarray(apod)[idx[rows]]).astype(
+            complex
+        ),
+        source_xy=np.asarray(pupil)[idx[rows]],
+        alive=np.ones(len(rows), dtype=bool),
+        path=(path,),
+        prt=prt.astype(complex),
+        source_frame=_carried_frame(
+            np.stack([x, y]), direction, rows, pupil, idx, last, rec, layouts
+        ),
+    )
+    return [
+        base.evolve(key=CoherenceKey("source", field, wl, p), jones=jones.astype(complex))
+        for p, jones in enumerate((x, y))
+    ]
 
 
 def _dark(ctx: Context, node: Node, path: str, field: int, wl: int) -> None:
@@ -1005,12 +1096,7 @@ def _split_path(
     norm = 0.5 * np.sum(np.abs(p_t) ** 2, axis=(1, 2))
     weight = np.asarray(rec_a.weight)[rows, last]
     s_a = np.where(norm > 0, weight / np.where(norm > 0, norm, 1.0), 0.0)
-    k0 = direction_a[rows, 0].mean(axis=0)
-    k0 = k0 / np.linalg.norm(k0)
-    seed = np.eye(3)[int(np.argmin(np.abs(k0)))]
-    x = seed - k0 * float(k0 @ seed)
-    x = x / np.linalg.norm(x)
-    y = np.cross(k0, x)
+    x, y = _input_polarisations(direction_a[rows, 0].mean(axis=0))
     frame = _carried_frame(np.stack([x, y]), direction_a, rows, pupil, idx, last, rec_a, layouts)
     base = RayBundle(
         key=CoherenceKey("source", field, wl, 0),
@@ -1345,12 +1431,7 @@ def _fields(
     weight = np.asarray(rec.weight)[rows, port]
     s = np.where(norm > 0, weight / np.where(norm > 0, norm, 1.0), 0.0)
     # two orthogonal input polarisations transverse to the start direction (unpolarised source)
-    k0 = k_in.mean(axis=0)
-    k0 = k0 / np.linalg.norm(k0)
-    seed = np.eye(3)[int(np.argmin(np.abs(k0)))]  # the axis least parallel to the beam
-    x = seed - k0 * float(k0 @ seed)
-    x = x / np.linalg.norm(x)
-    y = np.cross(k0, x)
+    x, y = _input_polarisations(k_in.mean(axis=0))
     base = RayBundle(
         key=CoherenceKey("source", field, wl, 0),
         wavelength_um=float(compiled.wavelengths_um[wl]),
@@ -1747,12 +1828,7 @@ def _source_nodes(ctx: Context, node: Node, socket: str, inputs: dict[str, Any])
                 start_opl[np.asarray(rec0.ray_indices)] = _start_opl(
                     rec0, np.arange(len(np.asarray(rec0.ray_indices))), n_obj
                 )
-                k0 = direction.mean(axis=0)
-                k0 = k0 / np.linalg.norm(k0)
-                seed = np.eye(3)[int(np.argmin(np.abs(k0)))]
-                x = seed - k0 * float(k0 @ seed)
-                x = x / np.linalg.norm(x)
-                y = np.cross(k0, x)
+                x, y = _input_polarisations(direction.mean(axis=0))
                 n = len(pupil)
                 base = RayBundle(
                     key=CoherenceKey("source", field, wl, 0),

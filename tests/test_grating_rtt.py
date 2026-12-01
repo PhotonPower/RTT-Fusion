@@ -47,7 +47,9 @@ SYSTEM = Path(__file__).parent / "data" / "linnik_mini.rtt.json"
 PHI0, PERIOD_UM, MAGNIFICATION = 1.0, 10.0, 10.0
 
 
-def write_table(path: Path, amplitudes: dict[int, float], period_um: float) -> str:
+def write_table(
+    path: Path, amplitudes: dict[int, float], period_um: float, dz_mm: float = 0.0
+) -> str:
     lam = np.linspace(0.59, 0.61, 4)
     sx = np.linspace(-0.03, 0.03, 7)
     sy = np.linspace(-0.03, 0.03, 7)
@@ -59,7 +61,14 @@ def write_table(path: Path, amplitudes: dict[int, float], period_um: float) -> s
                 for c, y in enumerate(sy):
                     smx = x + m * wl / period_um
                     cz = float(np.sqrt(max(1.0 - float(smx) ** 2 - float(y) ** 2, 0.0)))
-                    jones[o, a, b, c] = amplitudes[m] * np.diag([cz / np.hypot(cz, smx), 1.0])
+                    # dz_mm: the grating moved by dz along its normal, as the order's phase
+                    # k·dz·(cos θ_m − cos θ_in) relative to the specular one (what is common to
+                    # all orders cancels in an intensity image)
+                    cz_in = float(np.sqrt(1.0 - x**2 - y**2))
+                    shift = np.exp(2j * np.pi / (wl * 1e-3) * dz_mm * (cz - cz_in))
+                    jones[o, a, b, c] = (
+                        amplitudes[m] * shift * np.diag([cz / np.hypot(cz, smx), 1.0])
+                    )
     data = {
         "parameters": {
             "orders": orders,
@@ -75,7 +84,11 @@ def write_table(path: Path, amplitudes: dict[int, float], period_um: float) -> s
 
 
 def image(
-    system_json: dict[str, object], table: str | None, transport: str = "auto", pixels: int = 512
+    system_json: dict[str, object],
+    table: str | None,
+    transport: str = "auto",
+    pixels: int = 512,
+    sample: dict[str, Any] | None = None,
 ) -> Image:
     from rtt_fusion.graph import backend_rtt
 
@@ -86,6 +99,7 @@ def image(
     ev.update(grating.register(reg))
     if table is not None:
         replace_block(g, reg, "sample", Node("sample", "fg.grating", params={"table": table}))
+    g.nodes["sample"].params.update(sample or {})  # e.g. a drive: the sample moved
     for link in g.links_to("camera"):
         g.set_transport(link, transport)
     ex = Executor(
@@ -301,3 +315,86 @@ def test_a_replaced_block_behind_glass_gets_the_rays_in_air(tmp_path: Path) -> N
         warnings.simplefilter("ignore")
         ex.evaluate("camera", "image")
     assert seen and all(n == pytest.approx(1.0, abs=1e-3) for n in seen), seen  # air
+
+
+# ---------------------------------------------------------------------------- a grating that moves
+
+
+def test_a_moved_mirror_table_is_the_moved_mirror(tmp_path: Path) -> None:
+    """A grating block moves the surface it replaced (drive, as a meta block's z-scan sets it):
+    with the mirror table it gives the image of the moved mirror."""
+    table = write_table(tmp_path / "mirror.json", {0: -1.0}, PERIOD_UM)
+    d = load_system()
+    whole = image(d, None, sample={"drive": 0.05})
+    split = image(d, table, sample={"drive": 0.05})
+    assert np.abs(split.values - whole.values).max() < 1e-9 * whole.values.max()
+
+
+def test_a_moved_phase_grating_is_its_orders_with_the_phase_of_the_move(tmp_path: Path) -> None:
+    """Moving a periodic sample by dz along its normal changes only the phase of each order, by
+    k·dz·(cos θ_m − cos θ_in) relative to the specular one – the solution stays, the light's
+    path does the rest. A phase grating out of focus (dz = 50 µm, about −0.9 rad for the first
+    orders) imaged by the Linnik equals, inside the illuminated field, the grating in focus whose
+    table carries that phase; the image differs from the one in focus (a component at the
+    grating's frequency appears, the Talbot effect). The pose input (R26) moves it the same
+    way."""
+    amplitudes = {m: -float(jv(m, PHI0)) for m in (-1, 0, 1)}
+    dz = 0.05
+    table = write_table(tmp_path / "phase.json", amplitudes, PERIOD_UM)
+    baked = write_table(tmp_path / "baked.json", amplitudes, PERIOD_UM, dz_mm=dz)
+    d = load_system()
+    focus = image(d, table)
+    moved = image(d, table, sample={"drive": dz})
+    expected = image(d, baked)
+    scale = focus.values.max()
+    x = np.linspace(focus.extent[0], focus.extent[1], focus.values.shape[1])
+    y = np.linspace(focus.extent[2], focus.extent[3], focus.values.shape[0])
+    # the edge of the illuminated field (radius 1 mm) blurs too – no table has that
+    inside = np.ix_(np.abs(y) < 0.6, np.abs(x) < 0.6)
+    assert np.abs(moved.values - focus.values)[inside].max() > 0.3 * scale
+    assert np.abs(moved.values - expected.values)[inside].max() < 2e-3 * scale
+    posed = image(d, table, sample={"pose_offset": [0.0, 0.0, dz, 0.0, 0.0, 0.0]})
+    assert np.abs(posed.values - moved.values).max() < 1e-9 * scale
+
+
+def test_a_sweep_drives_a_grating_sample(tmp_path: Path) -> None:
+    """A meta block's drive linked into the grating's drive input (a z-scan of a rigorous
+    sample): the graph is valid and every collected image is the one of the moved grating."""
+    from rtt_fusion.graph import backend_rtt, meta, validate
+
+    table = write_table(tmp_path / "phase.json", {m: -float(jv(m, PHI0)) for m in (-1, 0, 1)}, 10)
+    d = load_system()
+    g: Graph = graph_from_raytatouille(d)
+    reg = builtin_registry()
+    ev = dict(backend_rtt.EVALUATORS)
+    ev.update(grating.register(reg))
+    meta.register(reg)
+    ev.update(meta.EVALUATORS)
+    replace_block(g, reg, "sample", Node("sample", "fg.grating", params={"table": table}))
+    values = [0.0, 0.02, 0.05]
+    g.add(Node("z", "meta.sweep", params={"measure": "centre", "values": values}))
+    g.connect(("z", "drive"), ("sample", "drive"))
+    g.connect(("camera", "image"), ("z", "observe"))
+    assert not [x for x in validate(g, reg) if x.severity == "error"]
+    system = rt.System.from_json(json.dumps(d))
+    ex = Executor(g, reg, ev, {"system": system, "rings": 15, "pixels": [512, 8]})
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        out = ex.evaluate("z", "results")
+    assert out.parameter == "sample.drive" and g.nodes["sample"].params.get("drive") in (None, 0.0)
+    for v, im in zip(values, out.results, strict=True):
+        alone = image(d, table, sample={"drive": v})
+        assert np.abs(im.values - alone.values).max() < 1e-9 * alone.values.max()
+
+
+def test_a_moved_mirror_table_is_the_moved_mirror_fields(tmp_path: Path) -> None:
+    """The same with fields (H): the field operator stays, the field reaches the moved plane."""
+    pytest.importorskip("fieldtracing")
+    table = write_table(tmp_path / "mirror.json", {0: -1.0}, PERIOD_UM)
+    d = load_system()
+    d["aperture"] = {"type": "epd", "value": 0.2}
+    cam = d["root"]["children"][-1]["surfaces"][0]["aperture"]  # type: ignore[index]
+    cam["half_width_x"] = cam["half_width_y"] = 0.25
+    whole = image(d, None, "H", pixels=64, sample={"drive": 0.05})
+    split = image(d, table, "H", pixels=64, sample={"drive": 0.05})
+    assert np.abs(split.values - whole.values).max() < 1e-3 * whole.values.max()

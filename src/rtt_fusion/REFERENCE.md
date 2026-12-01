@@ -823,7 +823,7 @@ splitter: Periodic sample computed by hp-FEM (finite elements): diffraction orde
 
 ### hpfem.thermoelastic
 data: Thermoelastic deformation of a laser-heated sample (hp-FEM, axisymmetric, steady).
-- needs: hpfem ≥ 0.7 (boundary heat flux, axisymmetric heat conduction; ≥ 0.8 for modulated heating); evaluator in `rtt_fusion.graph.hpfem_thermoelastic`, adapter `adapters.hpfem_thermoelastic` (steady, axisymmetric; input `heating` an irradiance Image or a Gaussian spot); native: – (data block, no light)
+- needs: hpfem ≥ 0.7 (boundary heat flux, axisymmetric heat conduction; ≥ 0.8 for modulated heating); evaluator in `rtt_fusion.graph.hpfem_thermoelastic`, adapter `adapters.hpfem_thermoelastic` (steady or modulated, axisymmetric; input `heating` an irradiance Image or a Gaussian spot); native: – (data block, no light)
 - sockets: `heating` in data:result; `height` out data:height_map; `temperature` out data:result; `profile` out data:result; `height_phase` out data:result; `temperature_phase` out data:result; `report` out data:result
 - param `stack` data = […] (see `registry.get(...).params`) – layers from the top down: name, thickness (mm; 0 for the substrate, the last one), conductivity (W/(m K)), expansion (1/K), youngs_modulus (Pa), poisson_ratio, heat_capacity (ρc, J/(m³ K); for modulated heating)
 - param `absorptance` number = 0.65 range 0…1 – share of the heating irradiance the surface absorbs (1 − R)

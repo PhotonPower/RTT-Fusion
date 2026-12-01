@@ -442,6 +442,11 @@ def node_scatter(
 # ---------------------------------------------------------------------------- checks
 
 
+#: blocks that carry no light: a model of only these (a measurement plugin's data blocks and
+#: displays, CAD #216) needs no branch
+_NO_LIGHT = frozenset({Category.DATA, Category.ANALYSIS, Category.META, Category.GROUP})
+
+
 def _category(model: Model, registry: NodeTypeRegistry, node_id: str) -> Category | None:
     t = registry.get(model.nodes[node_id].type_id) if node_id in model.nodes else None
     return t.category if t is not None else None
@@ -477,7 +482,9 @@ def validate_model(model: Model, registry: NodeTypeRegistry) -> list[Diagnostic]
                 f"{end[0]}.{end[1]}",
             )
 
-    if not model.branches:
+    if not model.branches and any(
+        _category(model, registry, nid) not in _NO_LIGHT for nid in model.nodes
+    ):
         err("graph.no_branch", "the model has no branch; the modeller gives every branch", "")
     ends = {b.steps[-1].node for b in model.branches if b.steps}
     for nid in model.nodes:

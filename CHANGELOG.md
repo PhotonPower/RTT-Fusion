@@ -4,6 +4,19 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ## [Unreleased]
 
+### Behoben
+
+- **Ein- und Ausgang gleichen Namens** (Raytatouille Fusion #216): `find_cycle` führt Ein- und
+  Ausgänge als eigene Knoten – ein Block mit Eingang und Ausgang `topography` (`confocal.scan`) bzw.
+  `budget` (`kli.sensitivity`) war eine Rückkopplung auf sich selbst, und jeder Workflow mit ihm
+  scheiterte an `graph.cycle`. Statt dessen meldet `validate` den Fehler des Plugins als
+  `graph.socket_duplicate` (ein Socket-Name ist je Block eindeutig). Dateien mit den alten Namen
+  laden mit den neuen (`io.INPUT_RENAMES`: `confocal.scan` `topography` → `sample`,
+  `kli.sensitivity` `budget` → `previous`; die gespeicherten Sockets und die Links hinein).
+- **Modell nur aus Datenblöcken** braucht keinen Ast: `graph.no_branch` nur noch, wenn das Modell
+  Licht führende Blöcke hat – die Aufbauten der Mess-Plugins (Konfokal, EHT) auf einem leeren
+  Workflow liefen sonst nicht.
+
 ## [0.7.0] - 2026-12-01
 
 ### Neu

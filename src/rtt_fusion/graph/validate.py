@@ -130,7 +130,16 @@ def validate(graph: Graph, registry: NodeTypeRegistry) -> list[Diagnostic]:
             err("graph.node_type_unknown", f"unknown block type {node.type_id!r}", node.id)
             sockets[node.id] = {s.name: s for s in node.sockets}
             continue
-        sockets[node.id] = {s.name: s for s in node_sockets(node, registry)}
+        own = node_sockets(node, registry)
+        sockets[node.id] = {s.name: s for s in own}
+        names = [s.name for s in own]
+        for name in sorted({n for n in names if names.count(n) > 1}):
+            err(
+                "graph.socket_duplicate",
+                f"block type {node.type_id!r} has several sockets named {name!r} (an input and an "
+                "output); a socket name is unique within a block - a fault of the block's plugin",
+                f"{node.id}.{name}",
+            )
         known = {p.name for p in t.params}
         if node.type_id.startswith("rtt.part."):  # placed in the system by prepare_parts (S4)
             known |= set(PART_DERIVED)
@@ -216,20 +225,23 @@ def validate(graph: Graph, registry: NodeTypeRegistry) -> list[Diagnostic]:
 
 
 def find_cycle(graph: Graph, registry: NodeTypeRegistry) -> list[str]:
-    """A cycle on the socket level as a list of "node.socket", or [] if the graph is acyclic."""
-    edges: dict[str, list[str]] = {}
+    """A cycle on the socket level as a list of "node.socket", or [] if the graph is acyclic.
+    Inputs and outputs are separate vertices, so an input and an output of the same name (a fault
+    reported as graph.socket_duplicate) are no loop."""
+    Vertex = tuple[str, str, str]  # (node, "in" | "out", socket)
+    edges: dict[Vertex, list[Vertex]] = {}
     for lk in graph.links:
-        edges.setdefault(f"{lk.source[0]}.{lk.source[1]}", []).append(
-            f"{lk.target[0]}.{lk.target[1]}"
+        edges.setdefault((lk.source[0], "out", lk.source[1]), []).append(
+            (lk.target[0], "in", lk.target[1])
         )
     for node in graph.nodes.values():
         for out_name, ins in node_through(node, registry).items():
             for i in ins:
-                edges.setdefault(f"{node.id}.{i}", []).append(f"{node.id}.{out_name}")
-    state: dict[str, int] = {}  # 1: on the stack, 2: done
-    stack: list[str] = []
+                edges.setdefault((node.id, "in", i), []).append((node.id, "out", out_name))
+    state: dict[Vertex, int] = {}  # 1: on the stack, 2: done
+    stack: list[Vertex] = []
 
-    def visit(v: str) -> list[str]:
+    def visit(v: Vertex) -> list[Vertex]:
         state[v] = 1
         stack.append(v)
         for w in edges.get(v, ()):
@@ -247,7 +259,7 @@ def find_cycle(graph: Graph, registry: NodeTypeRegistry) -> list[str]:
         if v not in state:
             found = visit(v)
             if found:
-                return found
+                return [f"{node}.{socket}" for node, _, socket in found]
     return []
 
 

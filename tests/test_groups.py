@@ -427,6 +427,29 @@ def test_w61_section_to_group_keeps_the_image() -> None:
     np.testing.assert_allclose(grouped, plain, atol=1e-12 * plain.max())
 
 
+@pytest.mark.parametrize("which", ["further", "first"])
+def test_w61_section_to_group_with_two_sources(which: str) -> None:
+    """A section of a further system (#176, `add_raytatouille`) – or of the first one beside a
+    further system – becomes a group: its inner blocks belong to the section's system, the rest
+    of its tree goes to that system's source, both systems stay exactly the same."""
+    from rtt_fusion.graph import add_raytatouille, model_from_raytatouille, section_to_group
+    from rtt_fusion.graph.importer import SOURCE_PARAM, system_from_model
+
+    reg, _ = _registry()
+    m = model_from_raytatouille(_linnik_two_element_objective())
+    add_raytatouille(m, _linnik_two_element_objective(), "heat_")
+    first, further = system_from_model(m), system_from_model(m, "heat_source")
+    target = "heat_objective" if which == "further" else "objective"
+    section_to_group(m, target)
+    inner = m.groups[target].variants[m.groups[target].active].model.nodes.values()
+    expected = "heat_source" if which == "further" else None
+    assert len(inner) > 1 and all(n.params.get(SOURCE_PARAM) == expected for n in inner)
+    assert not [x for x in validate_model(m, reg) if x.severity == "error"]
+    again = model_from_dict(json.loads(json.dumps(model_to_dict(m))), reg)  # through the file
+    assert system_from_model(again) == first
+    assert system_from_model(again, "heat_source") == further
+
+
 def test_w61_refusals() -> None:
     from rtt_fusion.graph import model_from_raytatouille, section_to_group
 

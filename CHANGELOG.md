@@ -4,6 +4,13 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ## [Unreleased]
 
+### Behoben
+
+- `section_to_group` an einem Abschnitt einer weiteren Lichtquelle (#176): Die inneren Blöcke
+  gehören jetzt zum System des Abschnitts (`rtt_source`), der Rest seines Baums geht an dessen
+  Quelle – vorher landete beides beim ersten System. Auch am ersten System neben einer weiteren
+  Quelle wird die richtige Quelle gewählt.
+
 ## [0.11.0] - 2026-12-01
 
 ### Neu

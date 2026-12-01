@@ -1275,7 +1275,7 @@ def section_to_group(model: Model, node_id: str) -> Model:
     Raises ValueError for a block that is no section of several elements, a step with a channel
     the section holds no traversal for (a ghost), or a shift of the section (offset, drive, pose
     offset – move the group instead)."""
-    from rtt_fusion.graph.importer import event_channel
+    from rtt_fusion.graph.importer import SOURCE_PARAM, event_channel
 
     sec = model.nodes.get(node_id)
     if sec is None or sec.type_id != "rtt.section" or "rtt" not in sec.params:
@@ -1285,6 +1285,8 @@ def section_to_group(model: Model, node_id: str) -> Model:
         if value and any(float(v) != 0.0 for v in (value if isinstance(value, list) else [value])):
             raise ValueError(f"{node_id} is shifted ({key}); set it back first")
     entries: dict[str, dict[str, Any]] = sec.params["rtt"]
+    own_source = sec.params.get(SOURCE_PARAM)  # a section of a further system (#176)
+    mark = {SOURCE_PARAM: own_source} if own_source else {}
 
     def index_path(location: str) -> list[int]:
         return [int(x) for x in location.split("/")[3::2]]
@@ -1379,6 +1381,7 @@ def section_to_group(model: Model, node_id: str) -> Model:
                     ],
                     "rtt": {loc: entry},
                     "runs": runs_of[loc],
+                    **mark,
                 },
                 position=(220.0 * k, 0.0),
                 sockets=sockets,
@@ -1393,7 +1396,14 @@ def section_to_group(model: Model, node_id: str) -> Model:
     # blocks, so its node goes where the import puts such nodes: the source's rest of the tree
     rest = {loc: e for loc, e in entries.items() if loc not in elements}
     if rest:
-        source = next((n for n in model.nodes.values() if "rtt_tree" in n.params), None)
+        source = next(
+            (
+                n
+                for n in model.nodes.values()
+                if "rtt_tree" in n.params and n.params.get(SOURCE_PARAM) == own_source
+            ),
+            None,
+        )
         if source is None:
             raise ValueError(f"{node_id}: no source with the system's tree for its assembly")
         source.params["rtt_tree"].update(rest)

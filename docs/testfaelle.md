@@ -733,3 +733,10 @@ Block ausgewertet (skalares `math.exp` je Pixel, Einheiten aus mW/W und mm²/cm�
 | CU4 | Grenzen: E = 0, t = 0, D = D₀, D = 10⁴ D_c, negatives E; Fehler | 0; 0; 0; p_max und s_max; 0; abgewiesen: Bild mit Einheit, nicht endlich, D_c = 0, p_max außerhalb (0, 1], t oder D₀ < 0, unbekannte Schrumpfart, a = 0, E_ref = 0 bei a ≠ 1 | exakt bzw. 1e-12 |
 | CU5 | Quelle → `optics.detector` → `material.curing` → `display.image` | Umsatz der gleichmäßigen Bestrahlungsstärke 150 mW/cm², Einheit „1“ | 1e-6 |
 | CU6 | `shrinkage` → Eingang `shrinkage` von `hpfem.thermoelastic` (Harzfilm 10 µm auf Si, Gebiet 1 mm), Executor | wie der Parameter `shrinkage` der obersten Schicht mit s aus der geschlossenen Form (s = 1,014 %); R-S1: −s d (1 + ν)/(1 − ν) | 7e-15 (Toleranz 1e-9); −211,6 nm gegen −210,7 nm, 4,5e-3 (1,2e-2, wie TE1) |
+
+## Schrumpfkarte am gefügten Bauteil (#178, #179)
+
+| Nr. | Fall | Sollwert | Ergebnis |
+|---|---|---|---|
+| BP4 | Eingang `shrinkage` von `hpfem.bonded_part`: gleichförmige Karte s = 0,01 | Hub wie mit dem Parameter `shrinkage` der Klebschicht | relativ < 1e-9 |
+| BP4 | Scheibe (r < 0,25 mm) und Rest getrennt | Summe der Hübe = Hub der ganzen Karte (lineare Elastizität, Überlagerung) | relativ < 1e-9 |

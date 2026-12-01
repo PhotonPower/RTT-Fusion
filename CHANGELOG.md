@@ -6,6 +6,10 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ### Neu
 
+- **`hpfem.bonded_part` mit Schrumpfkarte:** Der neue Eingang `shrinkage` nimmt ein Bild des
+  Schrumpfs s der Klebschicht auf (etwa den Ausgang von `material.curing`) und ersetzt ihren
+  Parameter durch das Profil um die Achse des Bauteils (BP4: gleichförmige Karte = Parameter auf
+  1e-9; Überlagerung von Scheibe und Rest auf 1e-9).
 - **Probe als Schichtsystem** (#175, Stufe L2): Eine durchsichtige Schicht auf einem Substrat ist
   im Messarm ein Raytatouille-Element `lens` mit den Grenzflächen als Flächen (von oben nach
   unten) und Schicht und Substrat als Materialien – importiert ein Block `rtt.section`. Die zwei
@@ -59,6 +63,10 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
   r = (1 − ñ)/(1 + ñ) (Aluminium 0,276 rad, Gold 0,570 rad gegen n = 1,5; ≤ 3,5e-11 rad ganze
   Pfade und knotenweise, 2,0e-10 rad als Feld), innere gegen äußere Reflexion π, Schichtprobe
   ganze Pfade = knotenweise, die Regel.
+- Der Eingang `shrinkage` von `hpfem.thermoelastic` und `hpfem.bonded_part` lehnt Bilder mit
+  einer Einheit ab (Elektronen, Digitalwerte einer Kamera); erlaubt sind Bilder ohne Einheit oder
+  mit "1".
+
 
 ## [0.11.0] - 2026-12-01
 

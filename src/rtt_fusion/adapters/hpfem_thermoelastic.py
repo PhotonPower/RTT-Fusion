@@ -464,15 +464,16 @@ def _shrinkage_grid(
     z_nodes: list[float],
     domain_mm: float,
     top_profile: tuple[FloatArray, FloatArray] | None,
+    profile_layer: int = 0,
 ) -> tuple[list[list[float]], FloatArray] | None:
     """Axes (r, z in m) and values of the shrinkage s(r, z) as a grid field, or None without any:
-    constant in every layer (the top one s(r) from `top_profile`, radii in mm), the jumps at the
-    interfaces kept sharp by two grid lines a hair (1e-6 of the thinnest cell) apart – the
-    quadrature points lie inside the cells, never between them."""
+    constant in every layer (layer `profile_layer` s(r) from `top_profile`, radii in mm), the
+    jumps at the interfaces kept sharp by two grid lines a hair (1e-6 of the thinnest cell) apart –
+    the quadrature points lie inside the cells, never between them."""
     if top_profile is None and not any(layer.shrinkage for layer in layers):
         return None
     if top_profile is None:
-        r_axis, top = np.array([0.0]), np.array([layers[0].shrinkage])
+        r_axis, top = np.array([0.0]), np.array([layers[profile_layer].shrinkage])
     else:
         r_axis, top = (np.asarray(x, dtype=float) for x in top_profile)
         if r_axis[-1] < domain_mm:  # beyond the profile its last value
@@ -484,7 +485,7 @@ def _shrinkage_grid(
     for k, layer in enumerate(layers):
         upper = -tops[k] - (hair if k else 0.0)
         lower = z_nodes[0] if k == len(layers) - 1 else -tops[k + 1] + hair
-        column = top if k == 0 else np.full_like(r_axis, layer.shrinkage)
+        column = top if k == profile_layer else np.full_like(r_axis, layer.shrinkage)
         z_axis += [upper, lower]
         columns += [column, column]
     values = np.stack(columns[::-1], axis=1)  # [r, z] with z increasing
@@ -506,12 +507,14 @@ def solve(
     radii: list[float] | None = None,
     temperature_change_k: float = 0.0,
     sliding_bottom: bool = False,
+    shrinkage_layer: int = 0,
 ) -> Solution:
     """Temperature rise and surface displacement of the axisymmetric sample heated by the
     irradiance profile `irradiance(r_mm)` (W/mm², zero beyond the last radius); with
     `frequency_hz` > 0 the irradiance is the amplitude of a modulated heating and amplitudes and
     phase lags come back; `void` a cavity on the axis; `top_shrinkage` (radii mm, s) the shrinkage
-    profile of the top layer in place of its `shrinkage` (its last value beyond the last radius).
+    profile of layer `shrinkage_layer` (default the top one) in place of its `shrinkage` (its last
+    value beyond the last radius).
     The layers' shrinkage adds to the thermal strain (with a modulated heating it is a static
     load added to the amplitude: give it with steady heating only).
 
@@ -535,7 +538,9 @@ def solve(
         raise ValueError("modulated heating needs the heat capacity ρc of every layer")
     if modulated and (top_shrinkage is not None or any(layer.shrinkage for layer in layers)):
         raise ValueError("shrinkage is static: give it with steady heating (frequency 0)")
-    if top_shrinkage is not None and layers[0].thickness_mm <= 0:
+    if top_shrinkage is not None and not (
+        0 <= shrinkage_layer < len(layers) - 1 and layers[shrinkage_layer].thickness_mm > 0
+    ):
         raise ValueError("a shrinkage profile needs a layer above the substrate")
     if modulated and temperature_change_k:
         raise ValueError("a uniform temperature change is static: give it with steady heating")
@@ -638,7 +643,7 @@ def solve(
     es.thermal_expansion = {k + 1: layer.expansion for k, layer in enumerate(layers)}
     es.temperature = t
     es.reference_temperature = -temperature_change_k  # α (T − T₀) = α (T + ΔT)
-    shrinkage = _shrinkage_grid(layers, z_nodes, domain_radius_mm, top_shrinkage)
+    shrinkage = _shrinkage_grid(layers, z_nodes, domain_radius_mm, top_shrinkage, shrinkage_layer)
     if shrinkage is not None:  # adds to the thermal strain
         es.set_shrinkage_grid(hp.GridField2D(shrinkage[0], shrinkage[1].ravel()))
     es.axisymmetric = True

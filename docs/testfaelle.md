@@ -518,3 +518,9 @@ fester `seed`; mit 30 weiteren Seeds geprüft. Test: `test_camera_noise.py`.
 | CN7 | `noise` = `expectation` | η μ_p + μ_I t, σ aus Gl. 14 / Anzahl Bilder, DN ungerundet | 10⁻¹² |
 | CN8 | Nachweisgrenze | μ_p.min nach Gl. 26; Bild bei der Schwelle hat SNR 1 (1 und 16 Bilder) | 10⁻¹² |
 | CN9 | Quelle → `optics.detector` → `analysis.camera_noise` → `display.image` | Erwartungswert 1002 e⁻, Einheit e⁻ in der Anzeige | 10⁻⁶ |
+
+## Kette Heizung → Verformung → Interferogramm (#173, #165)
+
+| Nr. | Fall | Sollwert | Ergebnis |
+|---|---|---|---|
+| CH1 | `hpfem.thermoelastic` (Epoxid 0,1 mm auf Aluminium, Gauß-Fleck 12 mW, Radius 1 mm) → Eingang `height` des Testspiegels im Michelson; vier Phasenschritte, Phase gegen den kalten Spiegel = 2 k h | Höhe des Blocks an den Kamerapixeln, Abweichung < 1 nm RMS (Abnahme #173) | 0,04 nm RMS bei 24 nm Wölbung, Maßstab 0,9988 (`tests/test_thermoelastic_chain.py`, Schranke 0,2 nm) |

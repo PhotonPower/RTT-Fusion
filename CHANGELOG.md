@@ -6,6 +6,14 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ### Neu
 
+- **Lunker in `hpfem.thermoelastic`** (Konzept #165, Rest von TM2): `defects` – ein zylindrischer
+  Hohlraum auf der Achse (Tiefe seiner Oberkante, Höhe, Radius); seine Zellen fehlen im Netz,
+  seine Wände sind adiabatisch und spannungsfrei. Referenzfälle: ein breiter Lunker unter einer
+  Schicht der Dicke d ist unter einem breiten modulierten Fleck die Platte mit isolierter Rückseite,
+  θ = q coth(σd)/(κσ) (auf 1e-4 bzw. 5e-4, Phase 0,1°); ein Lunker 5 μ tief ändert die Temperatur
+  an der Oberfläche nicht (4e-5). Beispiel: ein Lunker (Radius 50 µm, 20 µm hoch) 20 µm unter einem
+  10-mW-Gauß-Fleck hebt die Mitte stationär von 0,118 auf 0,135 nm, bei 1 kHz die Amplitude von
+  0,046 auf 0,061 nm.
 - **`hpfem.thermoelastic` mit modulierter Heizung** (Konzept #165, Stufe TM2; hp-FEM #168): mit
   `frequency` > 0 ist die Bestrahlungsstärke die Amplitude einer modulierten Heizung; hp-FEM löst
   die zeitharmonische Wärmeleitung (komplexe Amplitude), die quasistatische Elastizität nimmt sie

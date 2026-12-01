@@ -18,8 +18,11 @@ Modulated heating (`frequency` > 0, TM2; hp-FEM's time-harmonic heat conduction)
 is the amplitude of the heating; `height` and `temperature` are amplitudes, `height_phase` and
 `temperature_phase` their phase lags (degrees; positive: the response follows the heating later),
 `profile` shows them too. Every layer needs its heat capacity `heat_capacity` (ρc); the diffusion
-length √(2κ/(ρc ω)) – the depth the signal comes from – is in the report. Defects and 3D come
-with TM2/TM3.
+length √(2κ/(ρc ω)) – the depth the signal comes from – is in the report.
+
+A void (`defects`: one cylinder on the axis – depth of its top below the surface, height, radius,
+mm) is left out of the mesh: no heat and no stress cross its walls. Off-axis voids and 3D come with
+TM3.
 """
 
 from __future__ import annotations
@@ -113,6 +116,13 @@ TYPE = NodeType(
             description="radius and depth of the computed domain (heat sink there); 0: 100 × the "
             "spot",
         ),
+        ParamSpec(
+            "defects",
+            "data",
+            [],
+            description="voids: [{depth, height, radius} in mm] – one cylinder on the axis below "
+            "the spot (depth: of its top below the surface); empty: none",
+        ),
         ParamSpec("order", "integer", 3, minimum=1, maximum=8, description="polynomial order"),
         ParamSpec(
             "cells_per_spot",
@@ -167,6 +177,24 @@ def _layers(node: Node) -> list[ad.Layer]:
     return layers
 
 
+def _void(node: Node) -> ad.Defect | None:
+    raw = node.params.get("defects") or []
+    if isinstance(raw, str):
+        raw = json.loads(raw) if raw.strip() else []
+    if isinstance(raw, dict):
+        raw = [raw]
+    if not raw:
+        return None
+    if len(raw) > 1:
+        raise ExecutionError(
+            "exec.param", "defects: the axisymmetric model takes one void (on the axis)", node.id
+        )
+    try:
+        return ad.Defect.of(dict(raw[0]))
+    except (KeyError, TypeError, ValueError) as e:
+        raise ExecutionError("exec.param", f"defects: {e}", node.id) from e
+
+
 def _computed(ctx: Context, node: Node, heating: Any) -> dict[str, Any]:
     """The solution and the output grid, computed once per parameters and heating."""
     params = dict(node.params)
@@ -185,6 +213,7 @@ def _computed(ctx: Context, node: Node, heating: Any) -> dict[str, Any]:
             node.id,
         )
     layers = _layers(node)
+    void = _void(node)
     if frequency > 0 and any(layer.heat_capacity <= 0 for layer in layers):
         raise ExecutionError(
             "exec.param",
@@ -237,6 +266,8 @@ def _computed(ctx: Context, node: Node, heating: Any) -> dict[str, Any]:
             mu = max(layer.diffusion_length_mm(frequency) for layer in layers)
             domain = min(domain, max(r99, 1e-6) + 10 * mu)
     domain = max(domain, 1.5 * math.sqrt(2) * reach)
+    if void is not None:  # the void well inside the domain
+        domain = max(domain, 3 * (void.depth_mm + void.height_mm), 3 * void.radius_mm)
     ctx.report(0.1, f"{node.name or node.id}: hp-FEM, domain {domain:.3g} mm")
     try:
         sol = ad.solve(
@@ -249,6 +280,7 @@ def _computed(ctx: Context, node: Node, heating: Any) -> dict[str, Any]:
             cells_per_spot=int(params.get("cells_per_spot", 12)),
             spot_mm=spot,
             frequency_hz=frequency,
+            void=void,
         )
     except (ValueError, RuntimeError) as e:
         raise ExecutionError("exec.solver", f"hp-FEM: {e}", node.id) from e
@@ -330,6 +362,7 @@ def thermoelastic(ctx: Context, node: Node, socket: str, inputs: dict[str, Any])
                 layer.name or f"layer {k + 1}": layer.diffusion_length_mm(sol.frequency_hz)
                 for k, layer in enumerate(_layers(node))
             },
+            "void": dict(_void(node).__dict__) if _void(node) is not None else None,
             "centre_phase_deg": (
                 float(sol.uz_phase_deg[0]) if sol.uz_phase_deg is not None else 0.0
             ),

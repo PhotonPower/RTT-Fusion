@@ -16,6 +16,9 @@ quasi-static elasticity takes it as a complex temperature. Out come amplitude an
 arg θ (degrees; positive: the response follows the heating later). The mesh resolves the
 diffusion length μ = √(2κ/(ρc ω)) of every layer.
 
+A void (a shrinkage cavity, "Lunker"; TM2) is a cylinder on the axis below the surface: its cells
+are left out of the mesh, so its walls are adiabatic and free of traction (`Defect`).
+
 Units: hp-FEM computes SI (metres, W/m², K, Pa); every conversion happens here (AGENTS.md rule
 3): lengths mm ↔ m, irradiance W/mm² ↔ W/m². Powers of the axisymmetric problem are per radian
 (×2π for the body).
@@ -95,6 +98,29 @@ class Layer:
             float(d["poisson_ratio"]),
             float(d.get("heat_capacity", 0.0)),
         )
+
+
+@dataclass(frozen=True)
+class Defect:
+    """A void on the axis: a cylinder of `radius_mm` whose top lies `depth_mm` below the surface,
+    `height_mm` tall (no heat and no stress cross its walls)."""
+
+    depth_mm: float
+    height_mm: float
+    radius_mm: float
+
+    @staticmethod
+    def of(d: dict[str, Any]) -> Defect:
+        out = Defect(float(d["depth"]), float(d["height"]), float(d["radius"]))
+        if not (out.depth_mm > 0 and out.height_mm > 0 and out.radius_mm > 0):
+            raise ValueError("a void needs depth, height and radius > 0 (mm)")
+        if abs(float(d.get("x", 0.0))) > 0 or abs(float(d.get("y", 0.0))) > 0:
+            raise ValueError("the axisymmetric model takes a void on the axis only (x = y = 0)")
+        return out
+
+    def holds(self, r: float, depth: float) -> bool:
+        """True for a point (r, depth below the surface) inside the void."""
+        return r < self.radius_mm and self.depth_mm < depth < self.depth_mm + self.height_mm
 
 
 @dataclass
@@ -197,6 +223,32 @@ def _meridian(
     return r, zs, owner[::-1]
 
 
+def _with_void(
+    layers: list[Layer], r: list[float], z: list[float], void: Defect, domain_mm: float
+) -> tuple[list[float], list[float], list[int]]:
+    """The nodes with grid lines on the void's walls (its radius, top and bottom, a few cells
+    across it) and the layer of every z interval again."""
+    if void.depth_mm + void.height_mm >= domain_mm or void.radius_mm >= domain_mm:
+        raise ValueError("the void reaches beyond the computed domain")
+    inside = [x for x in r if 0 < x < void.radius_mm]
+    extra_r = [void.radius_mm] + [void.radius_mm * k / 4 for k in (1, 2, 3)] * (len(inside) < 3)
+    top, bottom = -void.depth_mm, -(void.depth_mm + void.height_mm)
+    between = [x for x in z if bottom < x < top]
+    extra_z = [top, bottom] + [top + (bottom - top) * k / 4 for k in (1, 2, 3)] * (len(between) < 3)
+    rs = sorted({round(x, 12) for x in r + extra_r})
+    zs = sorted({round(x, 12) for x in z + extra_z})
+    bounds = []  # depth of every layer's bottom
+    depth = 0.0
+    for layer in layers:
+        depth += layer.thickness_mm if layer.thickness_mm > 0 else math.inf
+        bounds.append(depth)
+    owner = [
+        next(k for k, b in enumerate(bounds) if -0.5 * (zs[j] + zs[j + 1]) < b)
+        for j in range(len(zs) - 1)
+    ]
+    return rs, zs, owner
+
+
 def solve(
     layers: list[Layer],
     r_mm: FloatArray,
@@ -207,11 +259,12 @@ def solve(
     cells_per_spot: int = 12,
     spot_mm: float | None = None,
     frequency_hz: float = 0.0,
+    void: Defect | None = None,
 ) -> Solution:
     """Temperature rise and surface displacement of the axisymmetric sample heated by the
     irradiance profile `irradiance(r_mm)` (W/mm², zero beyond the last radius); with
     `frequency_hz` > 0 the irradiance is the amplitude of a modulated heating and amplitudes and
-    phase lags come back."""
+    phase lags come back; `void` a cavity on the axis."""
     hp = _hp()
     r_mm = np.asarray(r_mm, dtype=float)
     irradiance = np.asarray(irradiance, dtype=float)
@@ -228,16 +281,26 @@ def solve(
     r_nodes, z_nodes, owner = _meridian(
         layers, spot_mm, domain_radius_mm, cells_per_spot, frequency_hz if modulated else 0.0
     )
+    if void is not None:
+        r_nodes, z_nodes, owner = _with_void(layers, r_nodes, z_nodes, void, domain_radius_mm)
     nr = len(r_nodes)
-    vertices = np.array([[ri, zj] for zj in z_nodes for ri in r_nodes]) * M_PER_MM
+    grid = np.array([[ri, zj] for zj in z_nodes for ri in r_nodes])
     cells: list[list[int]] = []
     tags: list[int] = []
     for j in range(len(z_nodes) - 1):
         for i in range(nr - 1):
+            if void is not None and void.holds(
+                0.5 * (r_nodes[i] + r_nodes[i + 1]), -0.5 * (z_nodes[j] + z_nodes[j + 1])
+            ):
+                continue  # inside the void
             a = j * nr + i
             cells += [[a, a + 1, a + nr + 1], [a, a + nr + 1, a + nr]]
             tags += [owner[j] + 1, owner[j] + 1]
-    mesh = hp.Mesh2D(vertices, np.array(cells), tags)
+    used = np.unique(np.array(cells))
+    renumber = np.full(len(grid), -1)
+    renumber[used] = np.arange(len(used))
+    vertices = grid[used] * M_PER_MM
+    mesh = hp.Mesh2D(vertices, renumber[np.array(cells)], tags)
     top_z, bottom_z, side_r = 0.0, z_nodes[0] * M_PER_MM, r_nodes[-1] * M_PER_MM
     tol = 1e-12 * domain_radius_mm * M_PER_MM
     for f in mesh.boundary_facets:

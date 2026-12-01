@@ -478,3 +478,23 @@ Wellenlänge: ein Job für einen Server (`write_job`, Skript mit dem Quelltext v
 | MT26 | hp-FEM (RTT_HEAVY=1, Server): Kugel n = 2, ka = 2, zwei Zellen je Radius, p = 3, 6 Orientierungen | Mie | Toleranz σ_sca 1 %, g 0,01 – Server-Lauf steht aus |
 | MT26 | hp-FEM (RTT_HEAVY=1, Server): einachsige Kugel ka ≈ 0,5, 26 Orientierungen | Näherung (im Rayleigh-Grenzfall exakt) | Toleranz σ_sca 3 %, σ_abs 5 % – Server-Lauf steht aus |
 
+## TE1–TE2: Schichten in `hpfem.thermoelastic` (#178 S1, #175 L1)
+
+Achsensymmetrisches Modell des Blocks (Konzept #165): Substrat bis zur Tiefe des Gebiets, Boden
+eingespannt, Oberseite und Rand r = R frei; Höhen u_z zum Licht positiv (der Körper liegt bei z < 0).
+
+**Einachsige Dehnung bei isotroper Eigendehnung** (Hookesches Gesetz, Herleitung für TE1 und TE2):
+Eine Schicht mit der Eigendehnung ε* I (Schrumpf: ε* = −s; Wärme: ε* = α ΔT), seitlich behindert
+(ε_rr = ε_θθ = 0) und oben frei (σ_zz = 0). Mit den elastischen Dehnungen e = ε − ε* I gilt
+e_rr = e_θθ = −ε*, und σ_zz = λ (e_rr + e_θθ + e_zz) + 2μ e_zz = 0 gibt e_zz = 2λ ε*/(λ + 2μ)
+= 2ν ε*/(1 − ν). Die gesamte Dehnung in der Dicke ist ε_zz = e_zz + ε* = ε* (1 + ν)/(1 − ν), die
+Dickenänderung Δd = d ε* (1 + ν)/(1 − ν); für ν → 0,5 geht sie gegen 3 ε* (Volumenänderung).
+
+| Fall | Größe | Sollwert | Ergebnis |
+| --- | --- | --- | --- |
+| TE1 | Harzfilm 10 µm (E 3 GPa, ν 0,35), Schrumpf s = 1 %, auf Silizium bzw. einem 1000-mal steiferen Substrat, Gebiet 1 mm | Mitte: u_z = −s d (1 + ν)/(1 − ν); der freie Filmrand zieht mit σ d am Substrat (σ = E_f s/(1 − ν_f)), ein Ring tangentialer Linienkraft verschiebt die Mitte eines Halbraums um höchstens (1 + ν_s)(1 − 2ν_s) σ d/E_s (Cerruti), relativ ≤ 0,5 E_f/E_s | Si 4,5e-3 (Toleranz 1,2e-2), steif 2,0e-4 (5e-4); der Fehler fällt mit E_f/E_s |
+| TE1 | Schrumpf 0; Schrumpf und Heizung zusammen | ohne Schrumpf; Summe der Einzelrechnungen (linear) | 1e-12; 1e-9 |
+| TE1 | Karte s(r) der obersten Schicht (Eingang `shrinkage`): gleichmäßig | wie der Parameter `shrinkage` | 1e-9 |
+| TE2 | Harzfilm 5 µm (κ 0,2, ρc 1,8e6, α 60e-6, ν 0,35, n 1,55, dn/dT 1e-4) auf Silizium, Fleck 8 μ breit, 1 kHz | Mitte: 1D-Welle θ = A e^(−σz) + B e^(σz) im Film, einachsige Dehnung: Δd = α (1 + ν)/(1 − ν) ∫θ dz, Δ(OPL) = [dn/dT + n α (1 + ν)/(1 − ν)] ∫θ dz; Fehlerschranke der Querdehnung des Substrats 2ν (1 + ν_s) α_s \|θ(d)\|/((1 + ν) α \|θ̄\|) = 1,8e-3 | Δd 1,5e-4, thermooptisch 7e-5, Δ(OPL) 1,2e-4 (Toleranz 3,8e-3 bzw. 2e-3); Phase ≤ 0,03° (0,3°) |
+| TE2 | schrumpfender durchsichtiger Film (TE1, steifes Substrat), ohne Heizung | Δ(OPL) = n Δd; Substratoberseite bleibt | 2e-5 (5e-4); 2e-4 von Δd |
+| TE2 | Block: oberste Grenzfläche, Fehler im Stapel | = `height`; Brechzahl am Substrat, durchsichtig unter undurchsichtig, dn/dT ohne n abgewiesen | exakt |

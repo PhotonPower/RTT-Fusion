@@ -8,6 +8,30 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ### Neu
 
+- **Durchsichtige Schichten in `hpfem.thermoelastic`** (#175, Stufe L1): je Schicht des `stack`
+  die Brechzahl `refractive_index` und `thermo_optic` (dn/dT, 1/K); durchsichtig sind die
+  obersten Schichten mit Brechzahl, das Substrat bleibt undurchsichtig. Neue Ausgänge:
+  `interfaces` – u_z jeder Grenzfläche (Oberseite jeder Schicht, zuletzt die des Substrats) als
+  Liste von `HeightMap`, die erste ist `height` – und `optical_path` – die Änderung des einfachen
+  optischen Wegs durch die durchsichtigen Schichten, Δ(OPL) = ∫ [(dn/dT) ΔT + n ε_zz] dz, als
+  `HeightMap` (mm, > 0 länger; n ε_zz integriert zu n mal der Dickenänderung, ΔT mit Gauß-Legendre
+  längs der Zellkanten). Bei Modulation Amplituden, die Phasen in `interfaces_phase` und
+  `optical_path_phase`; `profile` und der Bericht zeigen Δ(OPL). Vorzeichen in
+  `docs/konventionen.md`. Referenzfälle: R-L1 Harzfilm 5 µm auf Silizium unter einem breiten Fleck
+  bei 1 kHz gegen die 1D-Schichtlösung bei einachsiger Dehnung – Dickenänderung 1,5e-4 (Toleranz
+  3,8e-3: thermischer FE-Fehler und Querdehnung des Substrats), thermooptischer Anteil 7e-5 (2e-3),
+  Δ(OPL) 1,2e-4, Phasen ≤ 0,03° (0,3°); R-L2 schrumpfender durchsichtiger Film: Δ(OPL) = n Δt auf
+  2e-5 (5e-4).
+- **Schrumpf in `hpfem.thermoelastic`** (#178, Stufe S1): je Schicht des `stack` der lineare freie
+  Schrumpf `shrinkage` (s, dimensionslos, Vorgabe 0; s > 0 schrumpft), an hp-FEM als isotrope
+  Eigendehnung −s I (achsensymmetrisch mit Umfangsanteil); er addiert sich im Löser zur thermischen
+  Dehnung. Der neue Eingang `shrinkage` (ein `imaging.Image` von s auf der Probe) gibt der obersten
+  Schicht ein Profil s(r) an Stelle ihres Parameters (Ringmittel um die Achse des Modells). Schrumpf
+  ist statisch: nur mit stationärer Heizung; ohne Heizung (`spot_power` 0) rechnet der Block den
+  Schrumpf allein. Referenzfall R-S1: Harzfilm 10 µm mit s = 1 % auf einem steiferen Substrat,
+  einachsig gedehnt, Oberfläche um s t (1 + ν)/(1 − ν) abgesenkt – auf Silizium 4,5e-3 (Toleranz
+  0,5 E_f/E_s = 1,2e-2, Zug des freien Filmrands), auf einem 1000-mal steiferen Substrat 2,0e-4
+  (Toleranz 5e-4); Schrumpf 0 ändert nichts, Schrumpf und Heizung überlagern sich linear.
 - **Lunker in `hpfem.thermoelastic`** (Konzept #165, Rest von TM2): `defects` – ein zylindrischer
   Hohlraum auf der Achse (Tiefe seiner Oberkante, Höhe, Radius); seine Zellen fehlen im Netz,
   seine Wände sind adiabatisch und spannungsfrei. Referenzfälle: ein breiter Lunker unter einer

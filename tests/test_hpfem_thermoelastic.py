@@ -14,12 +14,29 @@ Reference cases (independent of the adapter):
   μ = √(2κ/(ρc ω)): at its centre θ = q/(κσ), σ = (1 − i)/μ – amplitude q μ/(κ√2), phase lag 45°.
 - R-T4 a film on the substrate, modulated: amplitude and phase at the centre against the 1D
   solution of the layered half space (a 3 × 3 system; the reflection of the effusivities).
+- R-S1 (#178) a film with a uniform free shrinkage s on a stiffer substrate, much wider than
+  thick: at the centre the film is in uniaxial strain (in-plane strain 0, σ_zz = 0), from Hooke's
+  law ε_zz = −s (1 + ν)/(1 − ν), so the surface sinks by s t (1 + ν)/(1 − ν). The free edge of the
+  film pulls on the substrate with the line force σ t, σ = E_f s/(1 − ν_f); a ring of tangential
+  line force on a half space (Cerruti) moves the centre by (1 + ν_s)(1 − 2ν_s) σ t/E_s at most,
+  independent of the radius: a relative error ≤ 0.5 E_f/E_s.
+- R-L1 (#175) a transparent film on silicon under a modulated spot much wider than the diffusion
+  length: at the centre the temperature is the 1D wave of the layered half space,
+  θ = A e^(−σz) + B e^(σz) in the film, and the film is in uniaxial strain, ε_zz = α θ (1 + ν)/
+  (1 − ν) (Hooke's law); so the thickness change is α (1 + ν)/(1 − ν) ∫θ dz and Δ(OPL) =
+  [dn/dT + n α (1 + ν)/(1 − ν)] ∫θ dz, ∫θ dz = [A (1 − e^(−σd)) + B (e^(σd) − 1)]/σ. Error terms:
+  the thermal FE error (R-T4: 2e-3, 0.2°) and the lateral strain ε_rr of the substrate under the
+  film, which changes ε_zz by −2ν/(1 − ν) ε_rr; bounding ε_rr by the free expansion of the
+  substrate's top, (1 + ν_s) α_s |θ(d)|, gives a relative error ≤ 2ν (1 + ν_s) α_s |θ(d)| /
+  ((1 + ν) α |θ̄|), θ̄ the film's mean.
+- R-L2 a shrinking transparent film (R-S1) without heating: Δ(OPL) = n Δt.
 
 Needs hp-FEM with the boundary heat flux and the axisymmetric heat conduction (skips otherwise).
 """
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from typing import Any
 
@@ -122,6 +139,15 @@ def test_block_with_a_gaussian_spot_and_with_its_image() -> None:
 
 def _layered_1d(film: ad.Layer, sub: ad.Layer, frequency: float, q_w_m2: float) -> complex:
     """θ at the surface of a film on a half space heated by q at the surface, 1D (SI)."""
+    a, b, _, _ = _film_wave(film, sub, frequency, q_w_m2)
+    return a + b
+
+
+def _film_wave(
+    film: ad.Layer, sub: ad.Layer, frequency: float, q_w_m2: float
+) -> tuple[complex, complex, complex, complex]:
+    """(A, B, C, σ) of the 1D wave: θ = A e^(−σz) + B e^(σz) in the film (z the depth, SI),
+    C e^(−σ_s (z − d)) in the substrate."""
     omega = 2 * math.pi * frequency
     k1, k2 = film.conductivity, sub.conductivity
     s1 = (1 - 1j) / math.sqrt(2 * k1 / (film.heat_capacity * omega))
@@ -136,7 +162,7 @@ def _layered_1d(film: ad.Layer, sub: ad.Layer, frequency: float, q_w_m2: float) 
         dtype=complex,
     )
     abc = np.linalg.solve(a, np.array([q_w_m2, 0.0, 0.0], dtype=complex))
-    return complex(abc[0] + abc[1])
+    return complex(abc[0]), complex(abc[1]), complex(abc[2]), complex(s1)
 
 
 modulated = pytest.mark.skipif(
@@ -251,6 +277,183 @@ def test_block_with_a_void() -> None:
         _evaluate(
             Node("v", TYPE.type_id, params={**base, "defects": [dict(void, x=0.1)]}), "height"
         )
+
+
+def _film(shrinkage: float, youngs_modulus: float = 3e9) -> ad.Layer:
+    """A resin film 10 µm thick (E 3 GPa, ν 0.35)."""
+    return ad.Layer("resin", 0.01, 0.2, 60e-6, youngs_modulus, 0.35, 1.8e6, shrinkage)
+
+
+def test_r_s1_shrinking_film_on_a_stiff_substrate() -> None:
+    s, film = 0.01, _film(0.01)
+    expected = -s * film.thickness_mm * (1 + film.poisson_ratio) / (1 - film.poisson_ratio)
+    r = np.linspace(0.0, 0.1, 11)
+    errors = []
+    for stiffer in (SI, ad.Layer("stiff", 0.0, 148.0, 2.6e-6, 1000 * 3e9, 0.28)):
+        sol = ad.solve([film, stiffer], r, np.zeros_like(r), 1.0, 1.0, spot_mm=0.1)
+        error = abs(sol.uz_mm[0] / expected - 1)
+        assert error < 0.5 * film.youngs_modulus / stiffer.youngs_modulus
+        errors.append(error)
+    assert errors[1] < errors[0] / 10  # the edge's pull on the substrate: ∝ E_f/E_s
+
+
+def test_shrinkage_and_heating_add_up() -> None:
+    r = np.linspace(0.0, 0.15, 151)
+    e = ad.gaussian(0.01, 0.05, r)
+    args: dict[str, Any] = {"domain_radius_mm": 2.0, "spot_mm": 0.075}
+    plain = ad.solve([dataclasses.replace(_film(0.0), shrinkage=0.0), SI], r, e, 0.65, **args)
+    unset = ad.Layer("resin", 0.01, 0.2, 60e-6, 3e9, 0.35, 1.8e6)
+    zero = ad.solve([unset, SI], r, e, 0.65, **args)
+    assert np.abs(zero.uz_mm - plain.uz_mm).max() < 1e-12 * plain.uz_mm[0]  # s = 0: nothing
+    alone = ad.solve([_film(0.002), SI], r, np.zeros_like(r), 0.65, **args)
+    both = ad.solve([_film(0.002), SI], r, e, 0.65, **args)
+    assert alone.uz_mm[0] < 0 < plain.uz_mm[0]
+    assert np.allclose(both.uz_mm, plain.uz_mm + alone.uz_mm, rtol=0, atol=1e-9 * plain.uz_mm[0])
+    assert np.abs(both.temperature_k - plain.temperature_k).max() < 1e-12 * plain.temperature_k[0]
+
+
+def test_block_with_shrinkage() -> None:
+    film = {"name": "resin", "thickness": 0.01, "conductivity": 0.2, "expansion": 60e-6}
+    film |= {"youngs_modulus": 3e9, "poisson_ratio": 0.35, "heat_capacity": 1.8e6}
+    base = {"spot_power": 0.0, "spot_radius": 0.05, "points": 21, "domain_radius": 1.0}
+    stack = [dict(film, shrinkage=0.01), SILICON]
+    shared: dict[str, Any] = {}
+    by_layer = _evaluate(
+        Node("a", TYPE.type_id, params={**base, "stack": stack}), "report", {}, shared
+    )
+    expected = -0.01 * 0.01 * 1.35 / 0.65 * 1e6  # nm
+    assert by_layer["centre_displacement_nm"] == pytest.approx(expected, rel=1e-2)
+    # the same s as a map of the top layer (its parameter then unused)
+    ext = (-0.2, 0.2, -0.2, 0.2)
+    flat = Image(np.full((20, 20), 0.01), ext)
+    from_map = _evaluate(
+        Node("b", TYPE.type_id, params={**base, "stack": [film, SILICON]}),
+        "report",
+        {"shrinkage": [flat]},
+        shared,
+    )
+    assert from_map["centre_displacement_nm"] == pytest.approx(
+        by_layer["centre_displacement_nm"], rel=1e-9
+    )
+    # a shrunk patch narrower than the image: the surface sinks in the patch only
+    uu, vv = np.meshgrid(*(np.linspace(-0.19, 0.19, 20),) * 2)
+    patch = Image(np.where(np.hypot(uu, vv) < 0.1, 0.01, 0.0), ext)
+    height = _evaluate(
+        Node("c", TYPE.type_id, params={**base, "stack": [film, SILICON]}),
+        "height",
+        {"shrinkage": [patch]},
+        shared,
+    )
+    assert height.heights[10, 10] < 0.9 * expected * 1e-6 < 0
+    assert abs(height.heights[0, 0]) < 0.1 * abs(expected) * 1e-6
+    with pytest.raises(ExecutionError, match="static"):
+        _evaluate(
+            Node("d", TYPE.type_id, params={**base, "stack": stack, "frequency": 10.0}), "height"
+        )
+    with pytest.raises(ExecutionError, match="above the substrate"):
+        _evaluate(Node("e", TYPE.type_id, params=base), "height", {"shrinkage": [flat]})
+
+
+def _complex(amplitude: Any, phase_deg: Any) -> Any:
+    return amplitude * np.exp(1j * np.radians(phase_deg))
+
+
+@modulated
+def test_r_l1_transparent_film_modulated() -> None:
+    f, q = 1000.0, 1.0
+    n, dn_dt = 1.55, 1e-4
+    film = ad.Layer("resin", 0.005, 0.2, 60e-6, 3e9, 0.35, 1.8e6, 0.0, n, dn_dt)  # μ = 6 µm
+    mu = SI.diffusion_length_mm(f)
+    a = 8 * mu
+    r = np.linspace(0.0, a, 161)
+    sol = ad.solve([film, SI], r, np.full_like(r, q), 1.0, a + 6 * mu, spot_mm=a, frequency_hz=f)
+    big_a, big_b, big_c, sigma = _film_wave(film, SI, f, q * 1e6)
+    d = film.thickness_mm * 1e-3
+    integral = (big_a * (1 - np.exp(-sigma * d)) + big_b * (np.exp(sigma * d) - 1)) / sigma * 1e3
+    uniaxial = film.expansion * (1 + film.poisson_ratio) / (1 - film.poisson_ratio)
+    nu, nu_s = film.poisson_ratio, SI.poisson_ratio
+    lateral = (
+        2
+        * nu
+        * (1 + nu_s)
+        * SI.expansion
+        * abs(big_c)
+        / ((1 + nu) * film.expansion * abs(integral * 1e-3 / d))
+    )  # 1.8e-3
+    assert sol.interfaces_phase_deg is not None and sol.optical_path_phase_deg is not None
+    assert sol.optical_path_mm is not None
+    top, bottom = (_complex(sol.interfaces_mm[k], sol.interfaces_phase_deg[k])[0] for k in (0, 1))
+    opl = _complex(sol.optical_path_mm, sol.optical_path_phase_deg)[0]
+    for measured, expected, tol in (
+        (top - bottom, uniaxial * integral, lateral + 2e-3),  # the thickness change
+        (opl - n * (top - bottom), dn_dt * integral, 2e-3),  # the thermo-optic part
+        (opl, (dn_dt + n * uniaxial) * integral, lateral + 2e-3),
+    ):
+        assert abs(measured) == pytest.approx(abs(expected), rel=tol)
+        assert math.degrees(np.angle(measured / expected)) == pytest.approx(0.0, abs=0.3)
+    assert sol.interfaces_mm[0][0] == sol.uz_mm[0]
+
+
+def test_r_l2_shrinking_transparent_film() -> None:
+    film = dataclasses.replace(_film(0.01), refractive_index=1.5, thermo_optic=-1e-4)
+    stiff = ad.Layer("stiff", 0.0, 148.0, 2.6e-6, 1000 * 3e9, 0.28)
+    r = np.linspace(0.0, 0.1, 11)
+    sol = ad.solve([film, stiff], r, np.zeros_like(r), 1.0, 1.0, spot_mm=0.1)
+    thickness = -0.01 * film.thickness_mm * (1 + film.poisson_ratio) / (1 - film.poisson_ratio)
+    assert sol.optical_path_mm is not None and sol.optical_path_phase_deg is None
+    assert sol.interfaces_mm.shape == (2, len(sol.r_mm))
+    assert sol.optical_path_mm[0] == pytest.approx(1.5 * thickness, rel=5e-4)
+    assert abs(sol.interfaces_mm[1][0]) < 5e-4 * abs(thickness)  # the substrate stays
+
+
+def test_block_with_a_transparent_layer() -> None:
+    film = {"name": "resin", "thickness": 0.005, "conductivity": 0.2, "expansion": 60e-6}
+    film |= {"youngs_modulus": 3e9, "poisson_ratio": 0.35, "heat_capacity": 1.8e6}
+    clear = dict(film, refractive_index=1.55, thermo_optic=-1e-4)
+    base = {"spot_power": 0.01, "spot_radius": 0.05, "points": 21}
+    shared: dict[str, Any] = {}
+    node = Node("t", TYPE.type_id, params={**base, "stack": [clear, SILICON]})
+    height = _evaluate(node, "height", shared=shared)
+    interfaces = _evaluate(node, "interfaces", shared=shared)
+    assert len(interfaces) == 2 and all(isinstance(m, HeightMap) for m in interfaces)
+    assert np.array_equal(interfaces[0].heights, height.heights)  # the top is the surface
+    assert interfaces[1].heights[10, 10] < height.heights[10, 10]  # the hot film expands
+    opl = _evaluate(node, "optical_path", shared=shared)
+    report = _evaluate(node, "report", shared=shared)
+    assert isinstance(opl, HeightMap)
+    assert opl.heights[10, 10] * 1e6 == pytest.approx(report["optical_path_centre_nm"], rel=1e-6)
+    assert len(report["interfaces_centre_nm"]) == 2
+    profile = _evaluate(node, "profile", shared=shared)
+    assert "Δ(OPL) (nm)" in [c.name for c in profile.curves]
+    phases = _evaluate(node, "interfaces_phase", shared=shared)
+    assert len(phases) == 2 and not phases[1].image.values.any() and "steady" in phases[1].title
+    assert len(shared["hpfem_thermoelastic"]) == 1
+    opaque = _evaluate(Node("o", TYPE.type_id, params={**base, "points": 5}), "optical_path")
+    assert not opaque.heights.any() and "no transparent" in opaque.note
+    for stack, match in (
+        ([film, dict(SILICON, refractive_index=3.5)], "substrate"),
+        ([film, clear, SILICON], "does not reach"),
+        ([dict(film, thermo_optic=1e-4), SILICON], "needs a refractive_index"),
+    ):
+        with pytest.raises(ExecutionError, match=match):
+            _evaluate(Node("e", TYPE.type_id, params={**base, "stack": stack}), "height")
+
+
+@modulated
+def test_block_with_a_transparent_layer_modulated() -> None:
+    clear = {"name": "resin", "thickness": 0.005, "conductivity": 0.2, "expansion": 60e-6}
+    clear |= {"youngs_modulus": 3e9, "poisson_ratio": 0.35, "heat_capacity": 1.8e6}
+    clear |= {"refractive_index": 1.55, "thermo_optic": -1e-4}
+    params = {"spot_power": 0.01, "spot_radius": 0.05, "points": 21, "frequency": 1000.0}
+    node = Node("m", TYPE.type_id, params={**params, "stack": [clear, SILICON]})
+    shared: dict[str, Any] = {}
+    opl = _evaluate(node, "optical_path", shared=shared)
+    phase = _evaluate(node, "optical_path_phase", shared=shared)
+    phases = _evaluate(node, "interfaces_phase", shared=shared)
+    height_phase = _evaluate(node, "height_phase", shared=shared)
+    assert opl.heights[10, 10] > 0 and phase.unit == "°" and "1000 Hz" in phase.title
+    assert np.isfinite(phase.image.values).all()
+    assert np.array_equal(phases[0].image.values, height_phase.image.values)
 
 
 def test_block_errors() -> None:

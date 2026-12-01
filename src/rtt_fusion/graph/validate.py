@@ -59,15 +59,17 @@ PART_DERIVED = ("rtt", "runs", "surfaces", "location", "element_type")
 #: Nachtrag 1): the generated system still holds the element, of the system it belongs to
 #: (`rtt_source`, #176); known on every block
 CARRIED = ("rtt", "runs", "rtt_source")
-#: data inputs of a Raytatouille block that change its surface: a height map (#173) and a
-#: temperature map for the thermoreflectance (#177)
-SURFACE_INPUTS = ("height", "temperature")
+#: data inputs of a Raytatouille block that change its surface: a height map (#173), a
+#: temperature map for the thermoreflectance (#177), the interfaces and the index path of a
+#: layered sample (#175 L2)
+SURFACE_INPUTS = ("height", "temperature", "interfaces", "index_path")
 
 
 def node_through(node: Node, registry: NodeTypeRegistry) -> dict[str, tuple[str, ...]]:
     """Internal dependencies output -> inputs; default: every output on every light input. A
-    Raytatouille block with the surface inputs `height` (#173) or `temperature` (#177): every
-    output also depends on them (the maps change the surface the light meets)."""
+    Raytatouille block with the surface inputs `height` (#173), `temperature` (#177),
+    `interfaces` or `index_path` (#175): every output also depends on them (the maps change the
+    surfaces the light meets)."""
     t = registry.get(node.type_id)
     pairs = node.through or (t.through if t is not None else ())
     if pairs:

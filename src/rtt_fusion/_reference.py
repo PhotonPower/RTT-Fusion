@@ -65,7 +65,8 @@ NEEDS: dict[str, str] = {
     "≥ 0.8 for modulated heating); evaluator in `rtt_fusion.graph.hpfem_thermoelastic`, adapter "
     "`adapters.hpfem_thermoelastic` (steady or modulated, axisymmetric; input `heating` an "
     "irradiance Image or a Gaussian spot; input `shrinkage` an Image of the top layer's s; "
-    "`interfaces` a list of HeightMap, `optical_path` Δ(OPL) of the transparent layers)",
+    "`interfaces` a list of HeightMap, `optical_path` Δ(OPL) of the transparent layers, "
+    "`index_path` its part by the index alone – both for a layered sample's `rtt.section`)",
     "hpfem.bonded_part": "hpfem ≥ 0.7 (boundary heat flux, axisymmetric heat conduction; "
     "≥ 0.8 for modulated heating); evaluator in `rtt_fusion.graph.hpfem_thermoelastic`, adapter "
     "`adapters.hpfem_thermoelastic` (`radii`: a cylindrical part on an adhesive layer on the "

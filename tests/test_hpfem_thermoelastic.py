@@ -435,6 +435,9 @@ def test_r_l1_transparent_film_modulated() -> None:
         assert abs(measured) == pytest.approx(abs(expected), rel=tol)
         assert math.degrees(np.angle(measured / expected)) == pytest.approx(0.0, abs=0.3)
     assert sol.interfaces_mm[0][0] == sol.uz_mm[0]
+    # the index part alone (#175 L2): the amplitude of (dn/dT) ∫ ΔT dz
+    assert sol.index_path_mm is not None
+    assert sol.index_path_mm[0] == pytest.approx(abs(dn_dt * integral), rel=2e-3)
 
 
 def test_r_l2_shrinking_transparent_film() -> None:
@@ -447,6 +450,7 @@ def test_r_l2_shrinking_transparent_film() -> None:
     assert sol.interfaces_mm.shape == (2, len(sol.r_mm))
     assert sol.optical_path_mm[0] == pytest.approx(1.5 * thickness, rel=5e-4)
     assert abs(sol.interfaces_mm[1][0]) < 5e-4 * abs(thickness)  # the substrate stays
+    assert sol.index_path_mm is not None and not sol.index_path_mm.any()  # no heating
 
 
 def test_block_with_a_transparent_layer() -> None:
@@ -465,6 +469,15 @@ def test_block_with_a_transparent_layer() -> None:
     report = _evaluate(node, "report", shared=shared)
     assert isinstance(opl, HeightMap)
     assert opl.heights[10, 10] * 1e6 == pytest.approx(report["optical_path_centre_nm"], rel=1e-6)
+    # the index path (#175 L2): Δ(OPL) less the thickness change n (u_top − u_bottom)
+    index = _evaluate(node, "index_path", shared=shared)
+    thickness = interfaces[0].heights - interfaces[1].heights
+    assert (
+        np.abs(index.heights - (opl.heights - 1.55 * thickness)).max()
+        < 1e-9 * np.abs(opl.heights).max()
+    )
+    assert index.heights[10, 10] < 0  # dn/dT < 0
+    assert index.heights[10, 10] * 1e6 == pytest.approx(report["index_path_centre_nm"], rel=1e-6)
     assert len(report["interfaces_centre_nm"]) == 2
     profile = _evaluate(node, "profile", shared=shared)
     assert "Δ(OPL) (nm)" in [c.name for c in profile.curves]
@@ -472,6 +485,8 @@ def test_block_with_a_transparent_layer() -> None:
     assert len(phases) == 2 and not phases[1].image.values.any() and "steady" in phases[1].title
     assert len(shared["hpfem_thermoelastic"]) == 1
     opaque = _evaluate(Node("o", TYPE.type_id, params={**base, "points": 5}), "optical_path")
+    assert not opaque.heights.any() and "no transparent" in opaque.note
+    opaque = _evaluate(Node("o", TYPE.type_id, params={**base, "points": 5}), "index_path")
     assert not opaque.heights.any() and "no transparent" in opaque.note
     for stack, match in (
         ([film, dict(SILICON, refractive_index=3.5)], "substrate"),

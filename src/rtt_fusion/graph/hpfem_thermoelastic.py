@@ -40,13 +40,18 @@ Transparent layers (#175 L1; polymers, glues, lacquers): a layer of `stack` with
 `refractive_index` n (and `thermo_optic` dn/dT, 1/K) is transparent – the leading layers from the
 top; the substrate stays opaque. Out come
 
-- `interfaces`: u_z of every interface as a list of `HeightMap` (mm, towards the light positive),
-  from the top down: the top of every layer, the first the surface (= `height`), the last the
-  substrate's top,
+- `interfaces`: u_z of every interface as a list of `HeightMap` (mm, towards the light positive;
+  data type `height_maps`), from the top down: the top of every layer, the first the surface
+  (= `height`), the last the substrate's top – for the input `interfaces` of the layered sample's
+  `rtt.section` (#175 L2),
 - `optical_path`: the change of the single-pass optical path through the transparent layers,
   Δ(OPL) = ∫ [(dn/dT) ΔT + n ε_zz] dz over their thickness, as a `HeightMap` (mm; > 0: a longer
   path; ε_zz the total strain along the thickness, thermal and shrinkage) – the path inside the
   layers only: the shift of their top is `height`. Zero without a transparent layer.
+- `index_path`: the part of `optical_path` by the change of the index alone, ∫ (dn/dT) ΔT dz
+  (mm; the rest, n ∫ ε_zz dz = n Δd, is the change of the thickness, which the layered sample
+  carries in its interfaces) – for the input `index_path` of the layered sample (#175 L2).
+  With modulated heating an amplitude (its phase is that of the thermo-optic integral; no output).
 
 With modulated heating both are amplitudes; `interfaces_phase` (a list of `View`) and
 `optical_path_phase` (a `View`) give their phase lags like `height_phase`. Where a vertical line
@@ -113,10 +118,11 @@ TYPE = NodeType(
         data_out("profile", "result", "profile"),
         data_out("height_phase", "result", "height phase"),
         data_out("temperature_phase", "result", "temperature phase"),
-        data_out("interfaces", "result", "interfaces"),
+        data_out("interfaces", "height_maps", "interfaces"),
         data_out("interfaces_phase", "result", "interfaces phase"),
         data_out("optical_path", "height_map", "optical path"),
         data_out("optical_path_phase", "result", "optical path phase"),
+        data_out("index_path", "height_map", "index path"),
         data_out("report", "result", "report"),
     ),
     (
@@ -479,6 +485,17 @@ def thermoelastic(ctx: Context, node: Node, socket: str, inputs: dict[str, Any])
         )
     if socket == "optical_path_phase":
         return phase_view(sol.optical_path_phase_deg, "optical path")
+    if socket == "index_path":
+        if sol.index_path_mm is None:
+            return HeightMap(
+                np.zeros((len(v), len(u))), extent, note="no transparent layer: index path 0"
+            )
+        return HeightMap(
+            ad.on_grid(sol.r_mm, sol.index_path_mm, u, v, centre),
+            extent,
+            note=f"single-pass path by the change of the index, centre "
+            f"{sol.index_path_mm[0] * 1e6:.3g} nm",
+        )
     if socket == "profile":
         reach = float(np.hypot(extent[1] - extent[0], extent[3] - extent[2]) / 2)
         keep = sol.r_mm <= reach
@@ -519,6 +536,9 @@ def thermoelastic(ctx: Context, node: Node, socket: str, inputs: dict[str, Any])
             "interfaces_centre_nm": [float(row[0] * 1e6) for row in sol.interfaces_mm],
             "optical_path_centre_nm": (
                 float(sol.optical_path_mm[0] * 1e6) if sol.optical_path_mm is not None else None
+            ),
+            "index_path_centre_nm": (
+                float(sol.index_path_mm[0] * 1e6) if sol.index_path_mm is not None else None
             ),
         }
     raise ExecutionError("exec.socket_unknown", f"no output {socket!r}", node.id)

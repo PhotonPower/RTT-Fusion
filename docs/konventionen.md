@@ -15,7 +15,7 @@ Verbindlich für alle Ports und Adapter; sie sind die von Raytatouille (`docs/ar
   zum Licht positiv (der Körper liegt bei z < 0, eine Hebung ist > 0); Schrumpf s > 0 verkürzt
   (Eigendehnung −s I). Änderung des optischen Wegs Δ(OPL) = ∫ [(dn/dT) ΔT + n ε_zz] dz für den
   einfachen Durchgang durch die durchsichtigen Schichten in mm, > 0 ein längerer Weg (ohne die
-  Verschiebung ihrer Oberseite). Modulierte Heizung: Amplitude und Phasenverzögerung arg θ in Grad
+  Verschiebung ihrer Oberseite); ihr Brechzahlanteil `index_path` = ∫ (dn/dT) ΔT dz (#175 L2). Modulierte Heizung: Amplitude und Phasenverzögerung arg θ in Grad
   (T = T̄ + Re(θ e^(−iωt)), positiv: die Antwort folgt der Heizung später).
 - Härtung (`material.curing`): Bestrahlungsstärke am Eingang in W/mm² wie jedes Bild, Dosen und
   Dosisparameter in mJ/cm² (die Einheit der Datenblätter; 1 J/mm² = 10⁵ mJ/cm²), Referenz-
@@ -38,6 +38,36 @@ plus `height_offset`. Höhen zeigen zum einfallenden Licht – wie die Ausgänge
 `hpfem.thermoelastic` und `kli.height_map` –, der Sag der Fläche ist −h (die lokale z-Achse eines
 Raytatouille-Spiegels zeigt in Richtung des einfallenden Lichts). Eine gleichmäßige Höhe h wirkt wie
 der um h zum Licht verschobene Spiegel (`drive` = −h); Test `tests/test_surface_height.py`.
+
+## Schichtproben
+
+Eine Probe aus durchsichtigen Schichten auf einem Substrat (#175 L2) ist ein Raytatouille-Element
+`lens`: seine Flächen von oben nach unten (Oberseite der ersten Schicht, Grenzflächen, Oberseite
+des Substrats, ggf. dessen Unterseite), seine Materialien die Schichten und das Substrat; importiert
+ein Block `rtt.section`. Das Licht trifft zuerst die erste Fläche, die lokale z-Achse der Flächen
+zeigt in Richtung des einfallenden Lichts (in die Probe). Die Reflexe sind explizite Pfade des
+Systems und untereinander kohärent: Oberseite `{S1 reflect}`, Umlauf durch die Schicht
+`{S1 refract, S2 reflect, S1 refract}`; Mehrfachreflexe nur als weitere Pfade, sonst vernachlässigt.
+
+- Eingang `interfaces` (Datentyp `height_maps`, eine Liste von Höhenkarten von oben nach unten,
+  wie `hpfem.thermoelastic.interfaces`): Karte k liegt auf der Fläche k des Blocks (Reihenfolge
+  des Modellbaums) wie eine Höhenkarte nach #173 – Höhen zum Licht positiv, Sag −h,
+  `height_offset` und `height_outside` des Blocks. Weniger Karten als Flächen: die übrigen bleiben;
+  mehr: abgewiesen. (Eine Liste statt eines Parameters, der eine Fläche je Karteneingang nennt:
+  so passt der Ausgang des thermoelastischen Blocks direkt.)
+- Eingang `index_path` (`height_map`, mm, wie `hpfem.thermoelastic.index_path`): die Änderung des
+  einfachen optischen Wegs durch die durchsichtigen Schichten allein durch die Änderung ihrer
+  Brechzahl, Δ_n = ∫ (dn/dT) ΔT dz, > 0 ein längerer Weg. Die Dickenänderung steckt in den
+  Grenzflächen (der Strahl nimmt n·Δd in der Geometrie selbst mit); der Ausgang `optical_path`
+  (= Δ_n + Σ n Δd) würde sie doppelt zählen. Δ_n kommt einmal je Durchgang durch die Schichten auf
+  den OPL eines Strahls, gezählt an der Fläche unter ihnen (`layer_bottom`, Vorgabe die zweite
+  Fläche des Blocks): +Δ_n für jedes Ereignis dort, an dem der Strahl von oben ankommt, +Δ_n für
+  jedes, an dem er sie nach oben verlässt; Wert am Auftreffpunkt in deren lokalen x, y. Reflexion
+  an der Unterseite: 2 Δ_n, Reflexion an der Oberseite: 0. „Unten“ ist die Flächenachse, gerichtet
+  vom Scheitel der ersten Fläche zu dem der unteren. Senkrechter Durchgang (Fehler θ²/2 bei
+  Neigung θ in der Schicht); Reflexe an Grenzflächen zwischen zwei durchsichtigen Schichten bekommen
+  nichts (`hpfem.thermoelastic` gibt nur die Summe über die Schichten). Test
+  `tests/test_layered_sample.py`.
 
 ## Temperaturkarten und Thermoreflexion
 

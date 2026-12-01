@@ -4,6 +4,8 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-01
+
 ### Neu
 
 - **Strenge Proben bewegen**: Ein Block, der eine Raytatouille-Fläche ersetzt (`fg.grating`,

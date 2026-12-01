@@ -301,3 +301,64 @@ def test_round_trip_and_version() -> None:
         loads(json.dumps(d))
     with pytest.raises(ValueError, match="not a"):
         loads(json.dumps({"format": "something"}))
+
+
+# ---------------------------------------------------------------------------- CAD #216
+
+
+def _scan_type(input_name: str):
+    from rtt_fusion.graph.model import Category, NodeType
+
+    return NodeType(
+        "confocal.scan",
+        Category.DATA,
+        (
+            data_in(input_name, "height_map", "topography"),
+            data_out("scan", "result", "scan"),
+            data_out("topography", "height_map", "topography"),
+        ),
+    )
+
+
+def test_same_name_input_and_output_is_a_duplicate_not_a_cycle() -> None:
+    from rtt_fusion.graph.registry import NodeTypeRegistry
+
+    reg = NodeTypeRegistry()
+    reg.add(_scan_type("topography"))
+    g = Graph()
+    g.add(Node("s", "confocal.scan"))
+    assert find_cycle(g, reg) == []
+    diags = validate(g, reg)
+    assert [d.code for d in diags] == ["graph.socket_duplicate"]
+    assert diags[0].location == "s.topography" and "unique" in diags[0].message
+    reg2 = NodeTypeRegistry()
+    reg2.add(_scan_type("sample"))
+    assert validate(g, reg2) == []
+
+
+def test_renamed_inputs_load_with_their_new_name() -> None:
+    """Files saved with confocal.scan's input `topography` / kli.sensitivity's input `budget` load
+    with `sample` / `previous`: the stored sockets and the links into them; outputs keep theirs."""
+    old = _scan_type("topography")
+    d = {
+        "format": "rtt-fusion-graph",
+        "version": 1,
+        "nodes": [
+            {"id": "s", "type": "confocal.scan", "sockets": [s.to_dict() for s in old.sockets]},
+            {"id": "t", "type": "confocal.scan", "sockets": [s.to_dict() for s in old.sockets]},
+            {"id": "a", "type": "kli.sensitivity"},
+            {"id": "b", "type": "kli.sensitivity"},
+        ],
+        "links": [
+            {"from": ["s", "topography"], "to": ["t", "topography"]},
+            {"from": ["a", "budget"], "to": ["b", "budget"]},
+        ],
+    }
+    g = loads(json.dumps(d))
+    names = [(s.name, s.direction) for s in g.nodes["s"].sockets]
+    assert ("sample", Direction.IN) in names and ("topography", Direction.OUT) in names
+    assert ("topography", Direction.IN) not in names
+    assert [(lk.source, lk.target) for lk in g.links] == [
+        (("s", "topography"), ("t", "sample")),
+        (("a", "budget"), ("b", "previous")),
+    ]

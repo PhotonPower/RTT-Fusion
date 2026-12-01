@@ -1257,9 +1257,10 @@ Signatures abbreviated; `reg` = `NodeTypeRegistry`; (g) = re-exported by `rtt_fu
 | graph.transport_unsupported | fixed transport not accepted by both sockets | choose one both accept or "auto" |
 | graph.input_multiple | several links into one input | one link per input; in a model, branches + `fusion.sum` |
 | graph.cycle | feedback loop on socket level | use branches (model) or a meta block |
+| graph.socket_duplicate | a block has two sockets of one name (an input and an output) | rename one in the block's plugin |
 | graph.param_unknown (warning) | param not in the type (typo!) | check `reg.get(type).params` |
 | graph.detector_unconnected (warning) | detector without light | connect it |
-| graph.no_branch | model without branches / detector no branch ends at | `model.branch(...)` |
+| graph.no_branch | model with light blocks but without branches / detector no branch ends at | `model.branch(...)` |
 | graph.branch_impossible | step not possible (port, connection, source→detector) | fix ports/connections of the step |
 | graph.branch_duplicate | two branches with one name or the same steps | rename / drop |
 | graph.port_unknown, graph.port_links | unknown port; several connections at one port | ports in section 3; split in blocks |
@@ -1332,7 +1333,8 @@ Signatures abbreviated; `reg` = `NodeTypeRegistry`; (g) = re-exported by `rtt_fu
 5. Model API takes **port** names, Graph API **socket** names (beam splitter ports `in`, `r`,
    `t`, `merged`; sockets `in`, `r`, `t`, `r_in`, `t_in`, `merged`; interface ports `front`,
    `back`). `io.load`/`loads` read only v1; a v2 file needs `model_from_dict` + `unroll`.
-6. A model computes nothing without branches (`graph.no_branch`); `unroll` raises `ModelError`
+6. A model with light blocks computes nothing without branches (`graph.no_branch`; a model of data
+   blocks only needs none); `unroll` raises `ModelError`
    with all diagnostics.
 7. Param typos are only warnings (`graph.param_unknown`) – the default is used silently.
 8. R images are empty/wrong at a focus or caustic (`Image.note`); use H or S into the detector.

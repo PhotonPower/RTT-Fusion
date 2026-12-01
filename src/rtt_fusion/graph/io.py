@@ -26,10 +26,11 @@ other formats and newer versions with a message.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from rtt_fusion.graph.model import Graph, Link, Node, PortSpec, SocketSpec
+from rtt_fusion.graph.model import Direction, Graph, Link, Node, PortSpec, SocketSpec
 from rtt_fusion.graph.registry import NodeTypeRegistry
 from rtt_fusion.graph.topology import (
     Group,
@@ -68,21 +69,50 @@ def _node_to_dict(n: Node) -> dict[str, Any]:
 #: saved with it (CAD ADR 0010, decision 3: a type id carries its plugin's prefix).
 TYPE_ALIASES: dict[str, str] = {"fusion.grating": "fg.grating"}
 
+#: Renamed input sockets: type id -> {old name: new name}. A socket name is unique within a block
+#: (`SocketSpec`); these blocks had an input of the same name as an output (CAD #216). Files with
+#: the old name load with the new one - the node's stored sockets and the links into it.
+INPUT_RENAMES: dict[str, dict[str, str]] = {
+    "confocal.scan": {"topography": "sample"},
+    "kli.sensitivity": {"budget": "previous"},
+}
+
+
+def _renamed_inputs(node: Node) -> Node:
+    renames = INPUT_RENAMES.get(node.type_id)
+    if not renames or not node.sockets:
+        return node
+    sockets = tuple(
+        replace(s, name=renames[s.name]) if s.direction is Direction.IN and s.name in renames else s
+        for s in node.sockets
+    )
+    through = tuple((o, tuple(renames.get(i, i) for i in ins)) for o, ins in node.through)
+    return replace(node, sockets=sockets, through=through)
+
+
+def _renamed_link(lk: Link, types: dict[str, str]) -> Link:
+    renames = INPUT_RENAMES.get(types.get(lk.target[0], ""))
+    if not renames or lk.target[1] not in renames:
+        return lk
+    return replace(lk, target=(lk.target[0], renames[lk.target[1]]))
+
 
 def _node_from_dict(nd: dict[str, Any]) -> Node:
     pos = nd.get("position", [0.0, 0.0])
-    return Node(
-        id=str(nd["id"]),
-        type_id=TYPE_ALIASES.get(str(nd["type"]), str(nd["type"])),
-        name=str(nd.get("name", "")),
-        params=dict(nd.get("params", {})),
-        position=(float(pos[0]), float(pos[1])),
-        muted=bool(nd.get("muted", False)),
-        sockets=tuple(SocketSpec.from_dict(s) for s in nd.get("sockets", [])),
-        through=tuple(
-            (str(o), tuple(str(i) for i in ins)) for o, ins in nd.get("through", {}).items()
-        ),
-        ports=tuple(PortSpec.from_dict(p) for p in nd.get("ports", [])),
+    return _renamed_inputs(
+        Node(
+            id=str(nd["id"]),
+            type_id=TYPE_ALIASES.get(str(nd["type"]), str(nd["type"])),
+            name=str(nd.get("name", "")),
+            params=dict(nd.get("params", {})),
+            position=(float(pos[0]), float(pos[1])),
+            muted=bool(nd.get("muted", False)),
+            sockets=tuple(SocketSpec.from_dict(s) for s in nd.get("sockets", [])),
+            through=tuple(
+                (str(o), tuple(str(i) for i in ins)) for o, ins in nd.get("through", {}).items()
+            ),
+            ports=tuple(PortSpec.from_dict(p) for p in nd.get("ports", [])),
+        )
     )
 
 
@@ -181,8 +211,9 @@ def model_from_dict(d: dict[str, Any], registry: NodeTypeRegistry) -> Model:
         t = cd.get("transport", "auto")
         forward, back = (t["forward"], t["back"]) if isinstance(t, dict) else (t, None)
         m.connect((str(a[0]), str(a[1])), (str(b[0]), str(b[1])), str(forward), back)
+    types = {nid: n.type_id for nid, n in m.nodes.items()}
     for ld in d.get("links", []):
-        lk = _link_from_dict(ld)
+        lk = _renamed_link(_link_from_dict(ld), types)
         m.links.append(lk)
         if "branch" in ld:
             m.observe_branch[lk.target] = str(ld["branch"])
@@ -210,7 +241,8 @@ def from_dict(d: dict[str, Any]) -> Graph:
     g = Graph(meta=dict(d.get("meta", {})))
     for nd in d.get("nodes", []):
         g.add(_node_from_dict(nd))
-    g.links = [_link_from_dict(ld) for ld in d.get("links", [])]
+    types = {nid: n.type_id for nid, n in g.nodes.items()}
+    g.links = [_renamed_link(_link_from_dict(ld), types) for ld in d.get("links", [])]
     return g
 
 

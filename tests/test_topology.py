@@ -256,6 +256,12 @@ def test_w41_no_branch() -> None:
     m = michelson_v2()
     m.add(Node("cam2", "optics.detector"))  # a detector no branch reaches
     assert _codes(m) == {"graph.no_branch"}
+    # a model of data blocks only (a measurement plugin's set-up, CAD #216) needs no branch
+    reg = _registry()[0]
+    data = Model()
+    data.add(Node("d", "display.plot"))
+    assert {d.code for d in validate_model(data, reg) if d.severity == "error"} == set()
+    assert list(unroll(data, reg).nodes) == ["d"]
 
 
 def test_w41_impossible_branches() -> None:

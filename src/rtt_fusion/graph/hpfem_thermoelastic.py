@@ -10,7 +10,10 @@ elasticity with the thermal strain, axisymmetric about the spot's centre; out co
 
 - `height`: the surface displacement towards the light as a `HeightMap` (mm) on the grid of the
   heating image (or `points` × `points` over `size`), for the probe of the measuring arm,
-- `temperature`: the temperature rise of the surface (a `View`, K),
+- `temperature`: the temperature rise of the surface (a `View`, K, for display),
+- `temperature_map`: the same values as a `TemperatureMap` (K, data type `temperature_map`) on
+  the grid of `height`, for the input `temperature` of the probe's `rtt.mirror`
+  (thermoreflectance, #177),
 - `profile`: u_z (nm) and ΔT (K) over the radius (a `View` of curves),
 - `report`: absorbed power, peak temperature, centre displacement, domain, DoFs.
 
@@ -65,7 +68,7 @@ bottom of the computed substrate block slides (`support`; u_z = 0) or is clamped
   peak of the residual, the tilt (zero by symmetry), u_z of the substrate's top at the edge of
   the domain and the stroke over it (with a temperature change the absolute stroke holds the
   expansion of the computed substrate block; the stroke over the substrate does not),
-- `temperature`, `profile`, `height_phase` (modulated), `report`.
+- `temperature`, `temperature_map`, `profile`, `height_phase` (modulated), `report`.
 """
 
 from __future__ import annotations
@@ -85,6 +88,7 @@ from rtt_fusion.graph.heightmap import HeightMap
 from rtt_fusion.graph.imaging import Image
 from rtt_fusion.graph.model import Category, Node, NodeType, ParamSpec, data_in, data_out
 from rtt_fusion.graph.registry import NodeTypeRegistry
+from rtt_fusion.graph.thermoreflectance import TemperatureMap
 
 #: silicon at room temperature (κ, α, E, ν, ρc): a substrate that reaches to the depth of the domain
 SILICON = {
@@ -105,6 +109,7 @@ TYPE = NodeType(
         data_in("shrinkage", "result", "shrinkage"),
         data_out("height", "height_map", "height"),
         data_out("temperature", "result", "temperature"),
+        data_out("temperature_map", "temperature_map", "temperature map"),
         data_out("profile", "result", "profile"),
         data_out("height_phase", "result", "height phase"),
         data_out("temperature_phase", "result", "temperature phase"),
@@ -419,6 +424,13 @@ def thermoelastic(ctx: Context, node: Node, socket: str, inputs: dict[str, Any])
             note=f"thermoelastic: centre {sol.uz_mm[0] * 1e6:.3g} nm, "
             f"absorbed {sol.absorbed_w * 1e3:.3g} mW",
         )
+    if socket == "temperature_map":
+        what = " (amplitude)" if sol.frequency_hz > 0 else ""
+        return TemperatureMap(
+            ad.on_grid(sol.r_mm, sol.temperature_k, u, v, centre),
+            extent,
+            note=f"thermoelastic: temperature rise{what}, peak {sol.temperature_k.max():.3g} K",
+        )
     if socket == "temperature":
         values = ad.on_grid(sol.r_mm, sol.temperature_k, u, v, centre)
         return View(
@@ -552,6 +564,7 @@ BONDED_TYPE = NodeType(
         data_out("residual", "height_map", "residual"),
         data_out("motion", "result", "motion"),
         data_out("temperature", "result", "temperature"),
+        data_out("temperature_map", "temperature_map", "temperature map"),
         data_out("profile", "result", "profile"),
         data_out("height_phase", "result", "height phase"),
         data_out("report", "result", "report"),
@@ -798,6 +811,12 @@ def bonded_part(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) -
             extent,
             note=f"part's top less its stroke{what}: RMS {sol.residual_rms_mm * 1e6:.3g} nm "
             "(NaN beside the part)",
+        )
+    if socket == "temperature_map":
+        return TemperatureMap(
+            ad.on_grid(sol.r_mm, sol.temperature_k, u, v, centre),
+            extent,
+            note=f"bonded part: temperature rise{what}, peak {sol.temperature_k.max():.3g} K",
         )
     if socket == "temperature":
         return View(

@@ -4,6 +4,60 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-01
+
+### Neu
+
+- **Thermoreflexion am Spiegel** (#177, Stufe 1): Die Temperatur der Probe ändert ihren
+  Reflexionsgrad, R = R₀ (1 + C_TR ΔT) (ΔR/R = C_TR ΔT, Übersicht Farzaneh et al. 2009). Damit
+  lässt sich der Temperaturkanal eines Mikro-Dilatometers mit derselben Kamera simulieren und sein
+  Übersprechen auf die Höhenmessung prüfen. Neuer Datentyp `temperature_map`
+  (`graph.thermoreflectance.TemperatureMap`: ΔT in K auf einem Raster, Ausdehnung in mm) – bewusst
+  nicht `height_map` mit Einheit, damit eine Temperatur nicht versehentlich als Höhe in mm auf eine
+  Fläche gelegt wird; `hpfem.thermoelastic` und `hpfem.bonded_part` geben ihn als neuen Ausgang
+  `temperature_map` aus (der Ausgang `temperature` bleibt als Ansicht). `rtt.mirror` hat den
+  Dateneingang `temperature` und den Parameter `thermoreflectance` (C_TR in 1/K, Vorgabe 0: aus).
+  Jeder Strahl, der an der Fläche reflektiert wird, bekommt den Amplitudenfaktor √(1 + C_TR ΔT) an
+  seinem Auftreffpunkt (lokale Flächenkoordinaten wie die Höhenkarte, dieselbe Verschiebung
+  `height_offset`; außerhalb der Karte ΔT = 0). Nur der Betrag ändert sich, nicht die Phase; eine
+  temperaturabhängige Phase der Reflexion ist Stufe 2. C_TR hängt nicht von Einfallswinkel,
+  Polarisation und Wellenlänge ab. Gilt für ganze Pfade, knotenweise, Felder (H) und Spektren (S),
+  auch auf Pfaden mit ersetztem Block, und nur im System der eigenen Quelle (#176). Die Karte geht
+  über die Abhängigkeiten des Spiegels in den Schlüssel des Caches ein; bei modulierter Heizung
+  wirkt die verbundene Amplitude als statische Änderung. Karten mit Lücken (NaN) und
+  1 + C_TR ΔT < 0 werden abgelehnt (`exec.param`). Tests TR1–TR6: gleichmäßiges ΔT skaliert das
+  Kamerabild um genau 1 + C_TR ΔT (Strahlen, knotenweise, Felder: ≤ 2e-15); ein Gauß-Profil kommt
+  aus (heiß − kalt)/(kalt · C_TR) zurück (6,1e-3 der Spitze, Schranke der linearen Interpolation
+  7,1e-3); im Michelson ändert eine reine Reflexionsänderung den Kontrast wie
+  2 √(I₁ I₂)/(I₁ + I₂) (1,8e-10), nicht die Phase (3e-14 rad, auch mit Höhenkarte); ohne Verbindung
+  oder mit C_TR = 0 bitgleich; eine zweite Quelle bleibt unberührt.
+- **Block `material.curing`** (#178, Stufe S2): ein Härtungsmodell vom Härtungslicht zum Schrumpf
+  eines lichthärtenden Polymers (Klebstoff, Lack, Druckharz), punktweise auf dem Raster des
+  Eingangsbilds `irradiance` (Bestrahlungsstärke auf der Probe, W/mm²). Dosis D = E t in mJ/cm²
+  (`exposure_s`), Umsatz erster Ordnung p = p_max (1 − exp(−(D − D₀)/D_c)) oberhalb der
+  Schwellendosis D₀ (`characteristic_dose_mj_cm2`, `threshold_dose_mj_cm2`, `max_conversion`),
+  linearer freier Schrumpf linear im Umsatz s = s_max p/p_max (`final_shrinkage`, linear oder als
+  Volumenschrumpf S_V = 3 s_max, `shrinkage_kind`). Reziprok als Vorgabe (nur E t zählt, wie bei
+  Lewoczko-Adamczyk et al. 2017 laut #178); `intensity_exponent` a ≠ 1 mit
+  `reference_irradiance_mw_cm2` gibt die wirksame Dosis E_ref (E/E_ref)^a t. Ausgänge
+  `conversion` und `shrinkage` (Bilder mit `unit` „1“; `shrinkage` passt an den Eingang
+  `shrinkage` von `hpfem.thermoelastic`) und `report` (Bestrahlungsstärke, Dosis, Umsatz und
+  Schrumpf min/Mittel/max, Anteil unter der Schwelle, Belichtung bis 95 % von p_max am Maximum).
+  Ein Formmodell mit Annahmen, keine Stoffdaten; nicht enthalten: Abschwächung in der Tiefe,
+  Sauerstoffinhibierung, Nachhärtung, Wärme, der Übergang flüssig → fest (Verschiebungen
+  brauchbar, Spannungen überschätzt). Zeitverlauf als Sweep über `exposure_s`. Tests CU1–CU6:
+  gleiche Dosis bei 10, 100 und 1000 mW/cm² gleich (1e-12), Karte punktweise wie die geschlossene
+  Form (1e-12), Grenzen (Dosis 0 → 0, große Dosis → p_max, s_max), im Graphen hinter
+  `optics.detector`, und über den Eingang `shrinkage` von `hpfem.thermoelastic` wie der
+  gleichmäßige Parameter (7e-15; R-S1 auf 4,5e-3).
+
+### Behoben
+
+- Knotenweise Ausführung mit einer Höhenkarte am Spiegel (#173): Der Block versuchte, die Karte
+  am Eingang `height` als Licht weiterzureichen (TypeError); Raytatouille-Blöcke übergehen ihre
+  Dateneingänge `height` und `temperature` jetzt dabei. Test: knotenweise = ganze Pfade mit Höhen-
+  und Temperaturkarte (1e-7; ohne Höhenkarte 1e-9).
+
 ## [0.10.0] - 2026-12-01
 
 ### Neu

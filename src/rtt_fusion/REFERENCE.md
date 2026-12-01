@@ -609,7 +609,7 @@ Generated from the registry by `tools/gen_llm_reference.py`; do not edit by hand
 `python -m rtt_fusion.reference --blocks --live` prints it from the installed registry.
 
 <!-- BEGIN GENERATED: block catalogue (python tools/gen_llm_reference.py) -->
-47 block types. Per type: category and description; needs (optional packages); native = representations the evaluator computes in (the executor converts the rest at its ports); sockets as `name` in|out light:<accepted representations>[@side] or data:<type> (blocks of category source/domain/splitter/detector also get the data input `pose`, type drive); ports as name(in socket→out socket), the names `Model.connect` and branch steps use; through = output ← inputs it depends on; `param name type = default [unit] range of options – description`.
+48 block types. Per type: category and description; needs (optional packages); native = representations the evaluator computes in (the executor converts the rest at its ports); sockets as `name` in|out light:<accepted representations>[@side] or data:<type> (blocks of category source/domain/splitter/detector also get the data input `pose`, type drive); ports as name(in socket→out socket), the names `Model.connect` and branch steps use; through = output ← inputs it depends on; `param name type = default [unit] range of options – description`.
 
 ### analysis.camera_image
 analysis: Irradiance image of a detector with many rays.
@@ -838,7 +838,7 @@ domain: Group (R28): a sub-model with variants; in the socket form it keeps the 
 ### hpfem.bonded_part
 data: Bonded part on an adhesive layer: stroke and deformation of its top under heating, adhesive shrinkage or a uniform temperature change (hp-FEM, axisymmetric).
 - needs: hpfem ≥ 0.7 (boundary heat flux, axisymmetric heat conduction; ≥ 0.8 for modulated heating); evaluator in `rtt_fusion.graph.hpfem_thermoelastic`, adapter `adapters.hpfem_thermoelastic` (`radii`: a cylindrical part on an adhesive layer on the substrate, axisymmetric; loads heating, shrinkage, uniform temperature change; `motion` the stroke and residual of the part's top); native: – (data block, no light)
-- sockets: `heating` in data:result; `height` out data:height_map; `residual` out data:height_map; `motion` out data:result; `temperature` out data:result; `profile` out data:result; `height_phase` out data:result; `report` out data:result
+- sockets: `heating` in data:result; `height` out data:height_map; `residual` out data:height_map; `motion` out data:result; `temperature` out data:result; `temperature_map` out data:temperature_map; `profile` out data:result; `height_phase` out data:result; `report` out data:result
 - param `part` data = {…} (see `registry.get(...).params`) – the cylindrical part on top: radius (mm), height (mm), conductivity (W/(m K)), expansion (1/K), youngs_modulus (Pa), poisson_ratio, heat_capacity (ρc, J/(m³ K); for modulated heating), shrinkage (linear free shrinkage s; > 0 shrinks; steady only; default 0)
 - param `adhesive` data = {…} (see `registry.get(...).params`) – the adhesive layer under the part: thickness (mm; 0: the part sits on the substrate), radius (mm; 0: the part's), conductivity (W/(m K)), expansion (1/K), youngs_modulus (Pa), poisson_ratio, heat_capacity (ρc, J/(m³ K); for modulated heating), shrinkage (linear free shrinkage s; > 0 shrinks; steady only; default 0)
 - param `substrate` data = {…} (see `registry.get(...).params`) – the substrate, a half space to the depth of the domain: conductivity (W/(m K)), expansion (1/K), youngs_modulus (Pa), poisson_ratio, heat_capacity (ρc, J/(m³ K); for modulated heating), shrinkage (linear free shrinkage s; > 0 shrinks; steady only; default 0)
@@ -875,7 +875,7 @@ splitter: Periodic sample computed by hp-FEM (finite elements): diffraction orde
 ### hpfem.thermoelastic
 data: Thermoelastic deformation of a laser-heated sample (hp-FEM, axisymmetric, steady or modulated; layers may shrink).
 - needs: hpfem ≥ 0.7 (boundary heat flux, axisymmetric heat conduction; ≥ 0.8 for modulated heating); evaluator in `rtt_fusion.graph.hpfem_thermoelastic`, adapter `adapters.hpfem_thermoelastic` (steady or modulated, axisymmetric; input `heating` an irradiance Image or a Gaussian spot; input `shrinkage` an Image of the top layer's s; `interfaces` a list of HeightMap, `optical_path` Δ(OPL) of the transparent layers); native: – (data block, no light)
-- sockets: `heating` in data:result; `shrinkage` in data:result; `height` out data:height_map; `temperature` out data:result; `profile` out data:result; `height_phase` out data:result; `temperature_phase` out data:result; `interfaces` out data:result; `interfaces_phase` out data:result; `optical_path` out data:height_map; `optical_path_phase` out data:result; `report` out data:result
+- sockets: `heating` in data:result; `shrinkage` in data:result; `height` out data:height_map; `temperature` out data:result; `temperature_map` out data:temperature_map; `profile` out data:result; `height_phase` out data:result; `temperature_phase` out data:result; `interfaces` out data:result; `interfaces_phase` out data:result; `optical_path` out data:height_map; `optical_path_phase` out data:result; `report` out data:result
 - param `stack` data = […] (see `registry.get(...).params`) – layers from the top down: name, thickness (mm; 0 for the substrate, the last one), conductivity (W/(m K)), expansion (1/K), youngs_modulus (Pa), poisson_ratio, heat_capacity (ρc, J/(m³ K); for modulated heating), shrinkage (linear free shrinkage s, eigenstrain −s I; > 0 shrinks; steady only; default 0), refractive_index (n of a transparent layer; the leading layers, not the substrate) and thermo_optic (dn/dT, 1/K)
 - param `absorptance` number = 0.65 range 0…1 – share of the heating irradiance the surface absorbs (1 − R)
 - param `spot_power` number = 0.01 [W] range 0… – power of a Gaussian heating spot (without a heating input)
@@ -887,6 +887,19 @@ data: Thermoelastic deformation of a laser-heated sample (hp-FEM, axisymmetric, 
 - param `cells_per_spot` integer = 12 range 2…200 – cells across the heated spot (the mesh grows outside)
 - param `points` integer = 101 range 3…2001 – grid of the outputs without a heating input (points per edge)
 - param `size` number = 0.0 [mm] range 0… – edge of the output grid without a heating input; 0: 6 × the spot radius
+
+### material.curing
+data: Curing of a light-curing polymer: dose → conversion (first order) → linear free shrinkage, pointwise from the irradiance image of the curing light (form model).
+- needs: nothing (numpy); evaluator in `rtt_fusion.graph.curing` (form model #178 S2: dose E t → conversion p = p_max (1 − exp(−(D − D₀)/D_c)) → shrinkage s = s_max p/p_max; output `shrinkage` fits the input `shrinkage` of `hpfem.thermoelastic`); native: – (data block, no light)
+- sockets: `irradiance` in data:result; `conversion` out data:result; `shrinkage` out data:result; `report` out data:result
+- param `exposure_s` number = 10.0 [s] range 0… – exposure time
+- param `characteristic_dose_mj_cm2` number = 100.0 [mJ/cm²] range 0… – characteristic dose D_c; p reaches (1 − 1/e) p_max at D₀ + D_c (placeholder: use the resin's data)
+- param `threshold_dose_mj_cm2` number = 0.0 [mJ/cm²] range 0… – threshold dose D₀; no conversion below it (e.g. inhibitor used up first)
+- param `max_conversion` number = 1.0 range 0…1 – final conversion p_max; conversion under an unlimited dose; 1: p counted from the end state
+- param `final_shrinkage` number = 0.01 – final shrinkage s_max; free shrinkage at p = p_max (dimensionless; > 0 shrinks; placeholder)
+- param `shrinkage_kind` choice = "linear" of linear|volumetric – final_shrinkage linear, or volumetric S_V (then s_max = S_V/3)
+- param `intensity_exponent` number = 1.0 range 0… – intensity exponent a; effective dose E_ref (E/E_ref)^a t; 1: reciprocal (only E t counts)
+- param `reference_irradiance_mw_cm2` number = 100.0 [mW/cm²] range 0… – reference irradiance E_ref; irradiance at which the effective dose is E t (unused for a = 1)
 
 ### meta.optimise
 meta: Optimisation of one parameter for the extremum of a measure.
@@ -1056,14 +1069,15 @@ detector: Detector / camera: amplitudes within, intensities across coherence gro
 ### rtt.mirror
 domain: Mirror (one surface, reflecting).
 - needs: raytatouille; evaluators in `rtt_fusion.graph.backend_rtt.EVALUATORS`, not in `workflow.registry()` (section 2.9); native: R
-- sockets: `in` in light:GHRS; `out` out light:GHRS; `drive` in data:drive; `height` in data:height_map; + dynamic (per node, from the import or `unroll`)
+- sockets: `in` in light:GHRS; `out` out light:GHRS; `drive` in data:drive; `height` in data:height_map; `temperature` in data:temperature_map; + dynamic (per node, from the import or `unroll`)
 - ports: front(in→out)
 - through: out ← in
 - param `surface` text = ""
 - param `offset` point = [0.0, 0.0, 0.0] [mm] – shift of the elements of the block (Raytatouille backend)
 - param `drive` number = 0.0 [mm] – shift along the surface normal (set by a phase shifter's drive)
-- param `height_offset` point = [0.0, 0.0] [mm] – where the centre of a height map at the input height lies on the surface (local x, y)
+- param `height_offset` point = [0.0, 0.0] [mm] – where the centre of a height map at the input height (and of a temperature map at the input temperature) lies on the surface (local x, y)
 - param `height_outside` choice = "zero" of zero|edge – the height beyond the map: 0 or the value at its edge
+- param `thermoreflectance` number = 0.0 [1/K] – thermoreflectance coefficient C_TR: R = R0 (1 + C_TR ΔT) with the temperature map at the input temperature (magnitude only; 0: off)
 
 ### rtt.part.detector
 detector: Raytatouille detector (a new element).

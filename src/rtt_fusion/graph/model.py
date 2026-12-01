@@ -28,6 +28,7 @@ DATA_TYPES = frozenset(
         "voxel_materials",
         "shape",
         "height_map",
+        "temperature_map",  # rtt_fusion.graph.thermoreflectance.TemperatureMap (#177)
         "response_map",
         "scattering_stats",
         "result",

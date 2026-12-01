@@ -572,3 +572,64 @@ fester `seed`; mit 30 weiteren Seeds geprüft. Test: `test_camera_noise.py`.
 | CN7 | `noise` = `expectation` | η μ_p + μ_I t, σ aus Gl. 14 / Anzahl Bilder, DN ungerundet | 10⁻¹² |
 | CN8 | Nachweisgrenze | μ_p.min nach Gl. 26; Bild bei der Schwelle hat SNR 1 (1 und 16 Bilder) | 10⁻¹² |
 | CN9 | Quelle → `optics.detector` → `analysis.camera_noise` → `display.image` | Erwartungswert 1002 e⁻, Einheit e⁻ in der Anzeige | 10⁻⁶ |
+
+## TR1–TR6: Thermoreflexion am Spiegel (#177, Stufe 1)
+
+Eingang `temperature` (Datentyp `temperature_map`) und Parameter `thermoreflectance` C_TR von
+`rtt.mirror`: R = R₀ (1 + C_TR ΔT), Amplitudenfaktor √(1 + C_TR ΔT) je Reflexion an der Fläche am
+Auftreffpunkt (Quelle farzaneh-tr; nur Betrag, nicht Phase). System: Michelson aus Raytatouilles
+Referenzen (`tests/data/michelson.rtt.json`, 5 mm Strahl, 30 Ringe, Kamera 64 × 48 auf 8 × 6 mm);
+Testspiegel und Kamera stehen beide bei (−90°, 0, 0), der Strahl läuft längs ihrer Normalen: Pixel
+(u, v) sieht den Spiegelpunkt (x, y) = (u, v). Test: `test_thermoreflectance.py`.
+
+| Fall | Größe | Sollwert | Ergebnis |
+| --- | --- | --- | --- |
+| TR1 | gleichmäßiges ΔT, Referenzarm stumm; ganze Pfade, knotenweise (1 + C_TR ΔT = 0,99) und Felder H (1 mm Gauß-Strahl, 1,1) | Bild × (1 + C_TR ΔT) | 1e-12 bzw. 1e-9 (gemessen ≤ 1,4e-15, H 2,2e-15) |
+| TR2 | Gauß-Fleck ΔT₀ = 20 K, w = 1 mm bei (0,8; −0,5) mm, C_TR = 1e-4 /K | (heiß − kalt)/(kalt · C_TR) = ΔT(u, v) im beleuchteten Inneren (952 Pixel); gespiegelt in x oder y passt nicht | 1e-2 ΔT₀ (gemessen 6,1e-3; Schranke der linearen Interpolation über die Strahldreiecke ½ R² max\|∂²ΔT\| = 7,1e-3, R ≤ 0,060 mm, Quelle lin-interp-triangle) |
+| TR2 | knotenweise gegen ganze Pfade, mit und ohne Höhenkarte (#173) am selben Spiegel | dasselbe Bild | 1e-9 (gemessen 1e-15); mit Höhenkarte 1e-7 (gemessen 4,3e-9: Neigung der Karte, vektorielles Bild knotenweise, W43) |
+| TR3 | Michelson, vier Referenzstellungen λ/(8 n) (n der Luft aus Raytatouille), C_TR ΔT = −0,5 | Phase unverändert; Kontrast V = 2 √(I₁ I₂)/(I₁ + I₂) mit den Armen einzeln (je der andere stumm) = 0,9428 | Phase 1e-9 rad (gemessen 3e-14), Kontrast 1e-9 (gemessen 1,8e-10), kalt V = 1 (2e-10) |
+| TR3 | Sinus-Höhenkarte (A = 30 nm, #173) plus Gauß-Fleck (C_TR = 1e-2 /K) | Phase = die der Höhenkarte allein; Kontrast sinkt im Fleck | 1e-9 rad (gemessen 9e-16); Kontraständerung 3,6e-3 |
+| TR4 | ohne Verbindung (C_TR ≠ 0), mit Verbindung und C_TR = 0; Karte mit NaN; 1 + C_TR ΔT < 0; Höhenkarte am Eingang `temperature` | Bild wie ohne Karte; `exec.param`; `graph.data_type_mismatch` | bitgleich |
+| TR5 | zwei Michelson als zwei Quellen (#176, beide mit Fläche `M2`), Temperatur am Testspiegel des einen bzw. des anderen | Kamera des anderen Systems unverändert, die des heißen ändert sich | bitgleich |
+| TR6 | `hpfem.thermoelastic`, `hpfem.bonded_part`: Ausgang `temperature_map` | Werte der Ansicht `temperature` auf dem Raster von `height`; eine Lösung für alle Ausgänge | exakt (ohne hp-FEM übersprungen; `test_hpfem_thermoelastic.py`) |
+
+Grenzen (Stufe 1): keine temperaturabhängige Phase der Reflexion (Stufe 2), C_TR unabhängig von
+Einfallswinkel, NA, Polarisation und Wellenlänge, keine Thermoreflexion durchsichtiger Schichten
+(dn/dT, #175); bei modulierter Heizung wirkt die Amplitude der Karte statisch. Offen aus der
+Abnahme des Issues: die Kette mit dem Referenzfall Epoxid auf Aluminium (hp-FEM-Lauf, auf dem
+Server).
+
+## CU1–CU6: Härtungsmodell `material.curing` (#178, Stufe S2)
+
+Formmodell vom Härtungslicht zum Schrumpf (Quellen cure-first-order, lewoczko2017,
+bogetti-gillespie), punktweise auf dem Raster des Bildes der Bestrahlungsstärke E (W/mm², negative
+Werte als 0):
+
+- Dosis D = E t in mJ/cm² (1 W/mm² · 1 s = 1 J/mm² = 10³ mJ/10⁻² cm² = 10⁵ mJ/cm²); mit dem
+  Intensitätsexponenten a die wirksame Dosis D = E_ref (E/E_ref)^a t (a = 1, Vorgabe: reziprok);
+- Umsatz: Kinetik erster Ordnung im verbleibenden Umsatz, dp/dt = k (p_max − p), mit einer Rate
+  proportional zur Bestrahlungsstärke, k = E/D_c; Beginn, sobald die Schwellendosis D₀ erreicht
+  ist (etwa ein verbrauchter Inhibitor). Bei konstantem E integriert: p = p_max (1 − e^(−k (t −
+  t₀))), t₀ = D₀/E, also p = p_max (1 − e^(−(D − D₀)/D_c)) für D > D₀, sonst 0 – nur die Dosis
+  zählt. Mit k = (E_ref/D_c)(E/E_ref)^a dasselbe mit der wirksamen Dosis;
+- linearer freier Schrumpf linear im Umsatz: s = s_max p/p_max, s_max der Schrumpf am Ende der
+  Härtung (p = p_max); als Volumenschrumpf S_V angegeben s_max = S_V/3 (kleine Dehnungen: die
+  Eigendehnung −s I ändert das Volumen um −3 s).
+
+Grenzen: keine Abschwächung in der Tiefe (die ganze Schicht erhält die Dosis der Oberfläche), keine
+Sauerstoffinhibierung (außer als gleichmäßige Schwelle), keine Nachhärtung im Dunkeln, p_max
+unabhängig von Intensität und Temperatur, keine Wärme von Licht und Reaktion, kein Übergang
+flüssig → fest: Der vom flüssigen Zustand an gezählte Schrumpf wirkt in einem linear-elastischen
+Festkörper; Verschiebungen sind brauchbar, Spannungen überschätzt. Ohne Stoffdaten des Harzes sind
+D_c, D₀, p_max und s_max Platzhalter. Sollwerte: die geschlossene Form, im Test unabhängig vom
+Block ausgewertet (skalares `math.exp` je Pixel, Einheiten aus mW/W und mm²/cm²). Test:
+`test_curing.py`.
+
+| Fall | Größe | Sollwert | Ergebnis |
+| --- | --- | --- | --- |
+| CU1 | gleiche Dosis 300 mJ/cm² bei 10, 100 und 1000 mW/cm² (D_c 150, D₀ 20 mJ/cm², p_max 0,8, s_max 1,2 %) | gleicher Umsatz und Schrumpf; geschlossene Form | 1e-12 |
+| CU2 | Intensitätsexponent a = 0,5, E_ref 100 mW/cm² | wirksame Dosis E_ref (E/E_ref)^a t; bei gleichem E t härtet das schwache Licht mehr; bei E = E_ref wie reziprok | 1e-12 |
+| CU3 | Karte 6 × 9 (Gauß-Fleck bis 200 mW/cm², eine Ecke dunkel), 2 s; Volumenschrumpf 3 s_max | p und s je Pixel nach der geschlossenen Form, die Karte kreuzt die Schwelle; Raster, Einheit „1“ und Hinweis des Eingangs übernommen; Bericht: Dosis min/Mittel/max, Anteil unter der Schwelle, Belichtung bis 0,95 p_max am Maximum (D₀ + D_c ln 20)/E | 1e-12 |
+| CU4 | Grenzen: E = 0, t = 0, D = D₀, D = 10⁴ D_c, negatives E; Fehler | 0; 0; 0; p_max und s_max; 0; abgewiesen: Bild mit Einheit, nicht endlich, D_c = 0, p_max außerhalb (0, 1], t oder D₀ < 0, unbekannte Schrumpfart, a = 0, E_ref = 0 bei a ≠ 1 | exakt bzw. 1e-12 |
+| CU5 | Quelle → `optics.detector` → `material.curing` → `display.image` | Umsatz der gleichmäßigen Bestrahlungsstärke 150 mW/cm², Einheit „1“ | 1e-6 |
+| CU6 | `shrinkage` → Eingang `shrinkage` von `hpfem.thermoelastic` (Harzfilm 10 µm auf Si, Gebiet 1 mm), Executor | wie der Parameter `shrinkage` der obersten Schicht mit s aus der geschlossenen Form (s = 1,014 %); R-S1: −s d (1 + ν)/(1 − ν) | 7e-15 (Toleranz 1e-9); −211,6 nm gegen −210,7 nm, 4,5e-3 (1,2e-2, wie TE1) |

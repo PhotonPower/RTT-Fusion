@@ -17,6 +17,11 @@ Verbindlich für alle Ports und Adapter; sie sind die von Raytatouille (`docs/ar
   einfachen Durchgang durch die durchsichtigen Schichten in mm, > 0 ein längerer Weg (ohne die
   Verschiebung ihrer Oberseite). Modulierte Heizung: Amplitude und Phasenverzögerung arg θ in Grad
   (T = T̄ + Re(θ e^(−iωt)), positiv: die Antwort folgt der Heizung später).
+- Härtung (`material.curing`): Bestrahlungsstärke am Eingang in W/mm² wie jedes Bild, Dosen und
+  Dosisparameter in mJ/cm² (die Einheit der Datenblätter; 1 J/mm² = 10⁵ mJ/cm²), Referenz-
+  Bestrahlungsstärke in mW/cm². Umsatz p und linearer freier Schrumpf s dimensionslos (Bilder mit
+  `unit` „1“), s > 0 schrumpft wie in `hpfem.thermoelastic`; ein Volumenschrumpf S_V gilt als
+  3 s (kleine Dehnungen).
 - Gefügtes Bauteil (`hpfem.bonded_part`): `height` ist u_z der von oben sichtbaren Fläche (Oberseite
   des Bauteils, daneben die der Klebschicht und des Substrats; Verschiebungen, nicht die Stufe der
   Geometrie), zum Licht positiv. Hub = mittlere u_z über die Oberseite des Bauteils (> 0: das
@@ -33,6 +38,19 @@ plus `height_offset`. Höhen zeigen zum einfallenden Licht – wie die Ausgänge
 `hpfem.thermoelastic` und `kli.height_map` –, der Sag der Fläche ist −h (die lokale z-Achse eines
 Raytatouille-Spiegels zeigt in Richtung des einfallenden Lichts). Eine gleichmäßige Höhe h wirkt wie
 der um h zum Licht verschobene Spiegel (`drive` = −h); Test `tests/test_surface_height.py`.
+
+## Temperaturkarten und Thermoreflexion
+
+Eine Temperaturkarte (`temperature_map`, Temperaturerhöhung ΔT in K, Ausdehnung in mm; #177) am
+Eingang `temperature` eines `rtt.mirror` liegt wie eine Höhenkarte in den lokalen Koordinaten x, y
+der Fläche, ihre Mitte auf dem Scheitel plus `height_offset` (dieselbe Verschiebung: beide Karten
+einer geheizten Probe kommen aus demselben Block auf demselben Raster); außerhalb der Karte
+ΔT = 0. Mit dem Thermoreflexionskoeffizienten C_TR (`thermoreflectance`, 1/K; > 0: die heiße
+Stelle reflektiert mehr) ist R = R₀ (1 + C_TR ΔT); der Amplitudenfaktor √(1 + C_TR ΔT) wirkt auf
+jede Reflexion an der Fläche (die Richtung wechselt die Seite der Flächenachse), am Auftreffpunkt
+des Strahls. Die Phase der Reflexion bleibt (Stufe 2 von #177), C_TR hängt nicht von Winkel,
+Polarisation und Wellenlänge ab. Bei modulierter Heizung ist die Karte eine Amplitude und wirkt
+statisch. Test `tests/test_thermoreflectance.py`.
 
 ## Ports
 

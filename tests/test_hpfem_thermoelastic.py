@@ -193,6 +193,66 @@ def test_block_modulated() -> None:
         _evaluate(Node("te", TYPE.type_id, params={"frequency": 10.0, "stack": [no_c]}), "height")
 
 
+@modulated
+def test_a_wide_void_under_a_layer_is_an_insulated_plate() -> None:
+    """A void much wider than μ below a layer of thickness d, under a wide modulated spot: at the
+    centre the layer is a plate with an insulated back, θ = q coth(σd)/(κσ) (1D)."""
+    f, q = 1000.0, 1.0
+    mu = SI.diffusion_length_mm(f)
+    a = 8 * mu
+    r = np.linspace(0.0, a, 161)
+    sigma = (1 - 1j) / (mu * 1e-3)
+    for d in (0.5 * mu, mu):
+        sol = ad.solve(
+            [SI],
+            r,
+            np.full_like(r, q),
+            1.0,
+            a + 6 * mu,
+            spot_mm=a,
+            frequency_hz=f,
+            void=ad.Defect(d, 2 * mu, a),
+        )
+        assert sol.temperature_phase_deg is not None
+        exact = q * 1e6 / (SI.conductivity * sigma) / np.tanh(sigma * d * 1e-3)
+        assert sol.temperature_k[0] == pytest.approx(abs(exact), rel=2e-3)
+        assert sol.temperature_phase_deg[0] == pytest.approx(math.degrees(np.angle(exact)), abs=0.3)
+
+
+@modulated
+def test_a_void_deeper_than_the_thermal_wave_is_not_seen_in_the_temperature() -> None:
+    f, q = 1000.0, 1.0
+    mu = SI.diffusion_length_mm(f)
+    a = 8 * mu
+    r = np.linspace(0.0, a, 161)
+    e = np.full_like(r, q)
+    plain = ad.solve([SI], r, e, 1.0, a + 8 * mu, spot_mm=a, frequency_hz=f)
+    deep = ad.solve(
+        [SI], r, e, 1.0, a + 8 * mu, spot_mm=a, frequency_hz=f, void=ad.Defect(5 * mu, mu, 2 * mu)
+    )
+    assert deep.temperature_k[0] == pytest.approx(plain.temperature_k[0], rel=1e-3)
+
+
+def test_block_with_a_void() -> None:
+    """A shallow void under the spot holds the heat: the centre is warmer and bulges more."""
+    shared: dict[str, Any] = {}
+    base = {"spot_power": 0.01, "spot_radius": 0.05, "points": 21}
+    plain = _evaluate(Node("p", TYPE.type_id, params=base), "report", shared=shared)
+    void = {"depth": 0.02, "height": 0.02, "radius": 0.05}
+    with_void = _evaluate(
+        Node("v", TYPE.type_id, params={**base, "defects": [void]}), "report", shared=shared
+    )
+    assert with_void["peak_temperature_k"] > 1.2 * plain["peak_temperature_k"]
+    assert with_void["centre_displacement_nm"] > plain["centre_displacement_nm"]
+    assert with_void["void"] == {"depth_mm": 0.02, "height_mm": 0.02, "radius_mm": 0.05}
+    with pytest.raises(ExecutionError, match="one void"):
+        _evaluate(Node("v", TYPE.type_id, params={**base, "defects": [void, void]}), "height")
+    with pytest.raises(ExecutionError, match="on the axis"):
+        _evaluate(
+            Node("v", TYPE.type_id, params={**base, "defects": [dict(void, x=0.1)]}), "height"
+        )
+
+
 def test_block_errors() -> None:
     with pytest.raises(ExecutionError, match="substrate"):
         _evaluate(

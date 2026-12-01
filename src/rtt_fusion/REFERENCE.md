@@ -831,6 +831,7 @@ data: Thermoelastic deformation of a laser-heated sample (hp-FEM, axisymmetric, 
 - param `spot_radius` number = 0.05 [mm] range 1e-06… – 1/e² radius of the Gaussian heating spot (without a heating input)
 - param `frequency` number = 0.0 [Hz] range 0… – modulation of the heating; 0: steady; > 0: amplitudes and phase lags (every layer needs heat_capacity ρc)
 - param `domain_radius` number = 0.0 [mm] range 0… – radius and depth of the computed domain (heat sink there); 0: 100 × the spot
+- param `defects` data = [] – voids: [{depth, height, radius} in mm] – one cylinder on the axis below the spot (depth: of its top below the surface); empty: none
 - param `order` integer = 3 range 1…8 – polynomial order
 - param `cells_per_spot` integer = 12 range 2…200 – cells across the heated spot (the mesh grows outside)
 - param `points` integer = 101 range 3…2001 – grid of the outputs without a heating input (points per edge)

@@ -499,6 +499,55 @@ Dickenänderung Δd = d ε* (1 + ν)/(1 − ν); für ν → 0,5 geht sie gegen 
 | TE2 | schrumpfender durchsichtiger Film (TE1, steifes Substrat), ohne Heizung | Δ(OPL) = n Δd; Substratoberseite bleibt | 2e-5 (5e-4); 2e-4 von Δd |
 | TE2 | Block: oberste Grenzfläche, Fehler im Stapel | = `height`; Brechzahl am Substrat, durchsichtig unter undurchsichtig, dn/dT ohne n abgewiesen | exakt |
 
+## BP1–BP4: gefügtes Bauteil `hpfem.bonded_part` (#179, Stufe B1)
+
+Achsensymmetrisches Modell (Adapter `hpfem_thermoelastic`, `radii`): ein zylindrisches Bauteil
+(Radius a, Höhe h) auf einer Klebschicht (Dicke t, Radius a_k) auf dem Substrat, das bis zum Rand
+r = R und zur Tiefe R des Gebiets reicht (unter der Oberseite des Bauteils). Die Zellen jenseits
+der Radien fehlen im Netz: Bauteilmantel, Schichtrand und Substratoberseite daneben sind
+adiabatisch und spannungsfrei, die Heizung tritt nur durch die Oberseite des Bauteils ein. Der Hub
+ist die mittlere Verschiebung der Oberseite längs der Achse, ū = ∫ u_z dA / A (Gauß–Legendre mit
+p + 1 Punkten je Zellkante, exakt für das FE-Feld), die Restverformung u_z − ū; die Kippung ist
+aus Symmetrie null. Test: `test_hpfem_thermoelastic.py`.
+
+**BP1 – Schrumpf einer dünnen Klebschicht unter einem steifen Bauteil.** Zwischen zwei starren,
+ebenen Flächen ist die Schicht seitlich behindert (ε_rr = ε_θθ = 0); abseits des Rands hängt nichts
+von r ab, und mit u_r ≡ 0 sind alle Gleichgewichtsbedingungen erfüllt. Das Bauteil ist frei, also
+trägt die Schicht im Inneren keine Normalspannung, σ_zz = 0: das ist die einachsige Dehnung aus
+TE1–TE2 mit ε* = −s, der Hub ū = −s t (1 + ν)/(1 − ν) (Quelle uniaxial-eigenstrain). Am freien
+Rand entspannt sich ein Streifen etwa der Breite t (Flächenanteil 2t/a); der relative Fehler
+fällt daher wie t/a. Abnahme: |Fehler| < t/a für a/t = 25, 50, 100 und Konvergenz erster Ordnung,
+Fehler(25)/Fehler(100) = 4 auf 10 %. Bauteil (Höhe a/2) und Substrat 1000-mal steifer als die
+Schicht (E 3 GPa, ν 0,35), t = 10 µm, s = 1 %, Gebiet 10 a.
+
+**BP2 – gleichmäßige Temperaturänderung bei einem Ausdehnungskoeffizienten.** Haben alle Stoffe
+dasselbe α (E und ν verschieden) und ändert sich die Temperatur überall um ΔT, so ist
+u = α ΔT (r, z − z_Boden) spannungsfrei: die Dehnung α ΔT I ist die Eigendehnung, Gleichgewicht und
+spannungsfreie Ränder gelten mit σ = 0, und mit gleitendem Boden (nur u_z = 0) sowie u_r = 0 auf der
+Achse sind alle Randbedingungen erfüllt (Quelle free-thermal-expansion). Das Feld ist linear, liegt
+also im FE-Raum: exakt bis auf Rundung. Hub α ΔT R, Hub über der Substratoberseite am Rand des
+Gebiets α ΔT (h + t). Mit eingespanntem Boden ist der Substratblock verspannt (der Hub weicht um
+34 % ab) – deshalb gleitet der Boden des Blocks in der Vorgabe.
+
+**BP3 – Bauteil so breit wie das Gebiet.** a = a_k = R ist dieselbe Randwertaufgabe wie der
+Schichtstapel von `hpfem.thermoelastic` (anderes, an den Rändern verfeinertes Netz): Glas 50 µm,
+Epoxid 10 µm mit Schrumpf 0,2 %, Silizium, Gauß-Fleck 10 mW (Radius 50 µm), R = 2 mm.
+
+| Fall | Größe | Sollwert | Ergebnis |
+| --- | --- | --- | --- |
+| BP1 | Hub, a/t = 25 / 50 / 100 (p = 3; 6900 / 8900 / 10900 Freiheitsgrade) | −s t (1 + ν)/(1 − ν) = −0,208 µm | −1,22e-2 / −6,14e-3 / −3,12e-3 = −0,31 t/a (Toleranz t/a); Verhältnis 3,93 (4 ± 0,4); mit p = 4 −0,31 t/a ebenso |
+| BP1 | Restverformung des steifen Bauteils (RMS) | 0 (eben bis auf E_k/E_b) | 1,3e-4 · \|ū\| (Toleranz 1e-3) |
+| BP2 | Hub, Restverformung, Sichtfläche, Hub über dem Substrat (ΔT = 20 K, α = 5e-6, Klebschicht breiter als das Bauteil, R = 5 mm) | α ΔT R; 0; α ΔT (R − Tiefe); α ΔT (h + t) | 2e-13; 7e-15; 1,5e-12 (Toleranz 1e-9) |
+| BP2 | Block: ΔT = −40 K, ein α, Ausgang `motion` | `stroke_over_substrate_nm` = α ΔT (h + t) | 1e-9 |
+| BP3 | absorbierte Leistung, Temperatur der Mitte, u_z der drei Grenzflächen in der Mitte | Schichtstapel (`radii` ohne Rand) | 2,6e-6 (Toleranz 1e-4); 3,1e-6 (1e-3); ≤ 6,7e-6 der größten Verschiebung (1e-3) |
+| BP4 | Block: Glasbauteil 0,5 × 0,3 mm auf 10 µm Epoxid auf Silizium, 10 mW | Ausgänge vollständig, Restverformung neben dem Bauteil NaN, Hub > 0, eine Lösung je Parameter; Fehler (Radius 0, negative Dicke, Schrumpf oder ΔT bei Modulation, unbekannte Lagerung, Brechzahl) abgewiesen | Hub 4,05 nm, Restverformung RMS 3,9 nm (16 000 Freiheitsgrade, 2 s); bei 10 Hz Hub 0,56 nm, Phase 88,9° (4 s) |
+
+Grenzen: keine Kehle (die Schicht endet senkrecht), kein Kontakt und keine Ablösung am
+Schichtrand (linear-elastisch), keine Konvektion (Biot-Zahl h a/κ ≈ 10⁻² für ein Bauteil von 1 mm
+bei h = 10 W/(m² K) und κ ≈ 1 W/(m K)), Lagerung des Bauteils beim Aushärten nicht modelliert
+(frei), keine Kippung (B2, 3D). Bei Modulation hoher Frequenz wird das Netz in der Wellenzone fein
+(1 kHz: etwa 21 000 Freiheitsgrade komplex, 16 s).
+
 ## CN1–CN9: Kamerarauschen (#174)
 
 Block `analysis.camera_noise`, lineares Kameramodell nach EMVA 1288 (Quelle emva1288). Sollwerte

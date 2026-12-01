@@ -17,6 +17,13 @@ Verbindlich für alle Ports und Adapter; sie sind die von Raytatouille (`docs/ar
   einfachen Durchgang durch die durchsichtigen Schichten in mm, > 0 ein längerer Weg (ohne die
   Verschiebung ihrer Oberseite). Modulierte Heizung: Amplitude und Phasenverzögerung arg θ in Grad
   (T = T̄ + Re(θ e^(−iωt)), positiv: die Antwort folgt der Heizung später).
+- Gefügtes Bauteil (`hpfem.bonded_part`): `height` ist u_z der von oben sichtbaren Fläche (Oberseite
+  des Bauteils, daneben die der Klebschicht und des Substrats; Verschiebungen, nicht die Stufe der
+  Geometrie), zum Licht positiv. Hub = mittlere u_z über die Oberseite des Bauteils (> 0: das
+  Bauteil hebt sich zum Licht), Restverformung = u_z − Hub. `temperature_change` ΔT > 0 erwärmt
+  die ganze Anordnung gegenüber ihrem spannungsfreien Zustand (Abkühlen nach dem Härten: ΔT < 0).
+  Der absolute Hub ist auf den Boden des gerechneten Gebiets bezogen; `stroke_over_substrate_nm`
+  auf die Substratoberseite am Rand des Gebiets.
 
 ## Höhenkarten auf Flächen
 

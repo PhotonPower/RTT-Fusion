@@ -29,6 +29,22 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
   u_z über ln r = −α (1 + ν) P/(2π κ) (auf 1 %), Film aus Substratmaterial ändert nichts, Gauß-Fleck
   als Bild = als Parameter. Modulierte Heizung, Lunker und 3D folgen mit TM2/TM3.
 
+### Behoben
+
+- **Interferometer mit ersetzter Probe interferiert wieder** (#170): Ein Pfad durch einen
+  Fremdblock (`fg.grating`, `hpfem.grating` als Probe) führt das Licht der unpolarisierten Quelle
+  als zwei Eingangspolarisationen (Schlüssel 0 und 1), ein reiner Raytatouille-Pfad führte Strahlen
+  als eine skalare Gruppe (Schlüssel 0, fest x̂) – und den Rahmen der beiden Polarisationen legte
+  die Achse fest, die am wenigsten parallel zum Strahl ist, die zwischen Feldpunkten springt. Bei
+  außeraxialer Quelle (EHT mit schiefer Köhler-Beleuchtung) trug das Licht beider Arme am
+  Polarisator verschiedene Schlüssel: kein Interferenzterm, keine Streifen. Jetzt ein Rahmen für
+  alle Pfade und Feldpunkte (x̂ quer zum Strahl, ŷ nur bei einem Strahl fast längs x), und reine
+  Pfade laufen mit zwei Polarisationen und Polarisations-Raytracing, sobald ein Pfad einen
+  Fremdblock enthält (sonst unverändert). Referenzfall: Michelson, Testspiegel durch eine Tabelle
+  J = −I ersetzt, gibt das Bild des Spiegels für Feldpunkte auf der Achse, längs x, längs y und
+  schräg (auf 1e-9; vorher 15 % bzw. 50 % daneben); mit J = −diag(a, b) interferiert jede
+  Polarisation mit ihrem Partner.
+
 ## [0.7.1] - 2026-12-01
 
 ### Behoben

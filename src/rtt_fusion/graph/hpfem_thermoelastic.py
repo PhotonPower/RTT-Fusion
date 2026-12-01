@@ -59,6 +59,7 @@ from typing import Any
 
 import numpy as np
 
+from rtt_fusion._types import FloatArray
 from rtt_fusion.adapters import hpfem_thermoelastic as ad
 from rtt_fusion.graph.display import Curve, View
 from rtt_fusion.graph.execute import Context, Evaluator, ExecutionError
@@ -350,6 +351,12 @@ def _computed(ctx: Context, node: Node, heating: Any, shrinkage: Any = None) -> 
     return out
 
 
+def _rows(table: Any) -> list[FloatArray]:
+    """The rows of a 2D array as 1D float arrays (typed for every numpy version)."""
+    a = np.asarray(table, dtype=float)
+    return [np.asarray(a[k], dtype=float) for k in range(a.shape[0])]
+
+
 def thermoelastic(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) -> Any:
     c = _computed(ctx, node, _first(inputs.get("heating")), _first(inputs.get("shrinkage")))
     sol: ad.Solution = c["solution"]
@@ -406,7 +413,7 @@ def thermoelastic(ctx: Context, node: Node, socket: str, inputs: dict[str, Any])
                 extent,
                 note=f"interface {k + 1}: top of {names[k]}, centre {row[0] * 1e6:.3g} nm",
             )
-            for k, row in enumerate(list(np.asarray(sol.interfaces_mm)))
+            for k, row in enumerate(_rows(sol.interfaces_mm))
         ]
     if socket == "interfaces_phase":
         phases = sol.interfaces_phase_deg

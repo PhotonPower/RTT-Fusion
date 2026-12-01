@@ -17,6 +17,7 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
   bewegte Spiegel (Strahlen und Felder), ein Phasengitter außerhalb des Fokus ist das Gitter im
   Fokus mit der Phase der Bewegung in seiner Tabelle (Talbot), ein Sweep fährt die Gitterprobe.
 
+## [0.7.1] - 2026-12-01
 
 ### Behoben
 

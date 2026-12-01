@@ -95,7 +95,7 @@ def image_view(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) ->
         image=value,
         x_label="u (mm)",
         y_label="v (mm)",
-        unit="W/mm² (rel.)",
+        unit=value.unit or "W/mm² (rel.)",
     )
 
 
@@ -140,7 +140,7 @@ def plot_view(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) -> 
                 Curve("column through the centre", w, [float(x) for x in v[:, nx // 2]]),
             ],
             x_label="position (mm)",
-            y_label="intensity",
+            y_label=f"signal ({value.unit})" if value.unit else "intensity",
         )
     if isinstance(value, list | tuple) and all(isinstance(x, int | float) for x in value):
         return View(

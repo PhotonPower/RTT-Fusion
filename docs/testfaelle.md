@@ -478,3 +478,22 @@ Wellenlänge: ein Job für einen Server (`write_job`, Skript mit dem Quelltext v
 | MT26 | hp-FEM (RTT_HEAVY=1, Server): Kugel n = 2, ka = 2, zwei Zellen je Radius, p = 3, 6 Orientierungen | Mie | Toleranz σ_sca 1 %, g 0,01 – Server-Lauf steht aus |
 | MT26 | hp-FEM (RTT_HEAVY=1, Server): einachsige Kugel ka ≈ 0,5, 26 Orientierungen | Näherung (im Rayleigh-Grenzfall exakt) | Toleranz σ_sca 3 %, σ_abs 5 % – Server-Lauf steht aus |
 
+## CN1–CN9: Kamerarauschen (#174)
+
+Block `analysis.camera_noise`, lineares Kameramodell nach EMVA 1288 (Quelle emva1288). Sollwerte
+aus dem Modell, im Test mit den SI-Konstanten gerechnet; gleichmäßiges Bild 200 × 200 Pixel
+(0,01 mm), λ = 0,5 µm, t = 1 ms, η = 0,5, σ_r = 5 e⁻, Dunkelstrom 2000 e⁻/s (2 e⁻). Toleranz der
+Stichproben: fünf Standardfehler (Mittelwert sqrt(σ²/M), Varianz sqrt(2/M) σ², EMVA Gl. 19),
+fester `seed`; mit 30 weiteren Seeds geprüft. Test: `test_camera_noise.py`.
+
+| Fall | Größe | Sollwert | Ergebnis |
+| --- | --- | --- | --- |
+| CN1 | 2000 Photonen je Pixel, Elektronen und DN (2 e⁻/DN, Offset 100) | Mittel 1002 e⁻, Varianz 1027 e⁻²; 601 DN, 256,83 DN² | 1001,95 e⁻ / 1021,3 e⁻² (Toleranz 0,8 e⁻ / 3,5 %) |
+| CN2 | Photonentransfer, 4 Streifen η μ_p = 500 … 4000 e⁻ | Steigung 1, Achsenabschnitt σ_r² | Steigung 0,993 (Toleranz 0,05) |
+| CN3 | 4 Bilder gemittelt | Varianz / 4, `sigma` = sqrt(1027/4) | im Rahmen der Toleranz; `sigma` exakt (10⁻¹²) |
+| CN4 | 5002 e⁻ bei Sättigungskapazität 1000 e⁻; 8 bit, 1 e⁻/DN; Bestrahlungsstärke 10⁶ W/mm² | Mittel 1000 e⁻, Varianz σ_r²; alle Pixel 255 DN; genau die Sättigungskapazität | ✅, Hinweis im `note`, Anteil 1 |
+| CN5 | kein Licht | Mittel 2 e⁻, Varianz 27 e⁻² (ohne Dunkelstrom 0 und 25) | ✅ |
+| CN6 | gleicher Seed, anderer Seed, anderes Bild | bitgleich; Korrelation der Residuen 0 | bitgleich; \|r\| < 5/√M |
+| CN7 | `noise` = `expectation` | η μ_p + μ_I t, σ aus Gl. 14 / Anzahl Bilder, DN ungerundet | 10⁻¹² |
+| CN8 | Nachweisgrenze | μ_p.min nach Gl. 26; Bild bei der Schwelle hat SNR 1 (1 und 16 Bilder) | 10⁻¹² |
+| CN9 | Quelle → `optics.detector` → `analysis.camera_noise` → `display.image` | Erwartungswert 1002 e⁻, Einheit e⁻ in der Anzeige | 10⁻⁶ |

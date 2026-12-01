@@ -40,7 +40,7 @@ from rtt_fusion.results import FIELD_REFERENCE, to_json
 rt = pytest.importorskip("raytatouille")
 
 SYSTEM = Path(__file__).parent / "data" / "michelson.rtt.json"
-FIELDS = (
+FIELDS: tuple[dict[str, Any], ...] = (
     {"points": [{}]},
     {"type": "angle_deg", "points": [{"x": 2.0}]},
     {"type": "angle_deg", "points": [{"y": 0.3}]},

@@ -4,6 +4,39 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ## [Unreleased]
 
+### Neu
+
+- **Thermoreflexion am Spiegel** (#177, Stufe 1): Die Temperatur der Probe ändert ihren
+  Reflexionsgrad, R = R₀ (1 + C_TR ΔT) (ΔR/R = C_TR ΔT, Übersicht Farzaneh et al. 2009). Damit
+  lässt sich der Temperaturkanal eines Mikro-Dilatometers mit derselben Kamera simulieren und sein
+  Übersprechen auf die Höhenmessung prüfen. Neuer Datentyp `temperature_map`
+  (`graph.thermoreflectance.TemperatureMap`: ΔT in K auf einem Raster, Ausdehnung in mm) – bewusst
+  nicht `height_map` mit Einheit, damit eine Temperatur nicht versehentlich als Höhe in mm auf eine
+  Fläche gelegt wird; `hpfem.thermoelastic` und `hpfem.bonded_part` geben ihn als neuen Ausgang
+  `temperature_map` aus (der Ausgang `temperature` bleibt als Ansicht). `rtt.mirror` hat den
+  Dateneingang `temperature` und den Parameter `thermoreflectance` (C_TR in 1/K, Vorgabe 0: aus).
+  Jeder Strahl, der an der Fläche reflektiert wird, bekommt den Amplitudenfaktor √(1 + C_TR ΔT) an
+  seinem Auftreffpunkt (lokale Flächenkoordinaten wie die Höhenkarte, dieselbe Verschiebung
+  `height_offset`; außerhalb der Karte ΔT = 0). Nur der Betrag ändert sich, nicht die Phase; eine
+  temperaturabhängige Phase der Reflexion ist Stufe 2. C_TR hängt nicht von Einfallswinkel,
+  Polarisation und Wellenlänge ab. Gilt für ganze Pfade, knotenweise, Felder (H) und Spektren (S),
+  auch auf Pfaden mit ersetztem Block, und nur im System der eigenen Quelle (#176). Die Karte geht
+  über die Abhängigkeiten des Spiegels in den Schlüssel des Caches ein; bei modulierter Heizung
+  wirkt die verbundene Amplitude als statische Änderung. Karten mit Lücken (NaN) und
+  1 + C_TR ΔT < 0 werden abgelehnt (`exec.param`). Tests TR1–TR6: gleichmäßiges ΔT skaliert das
+  Kamerabild um genau 1 + C_TR ΔT (Strahlen, knotenweise, Felder: ≤ 2e-15); ein Gauß-Profil kommt
+  aus (heiß − kalt)/(kalt · C_TR) zurück (6,1e-3 der Spitze, Schranke der linearen Interpolation
+  7,1e-3); im Michelson ändert eine reine Reflexionsänderung den Kontrast wie
+  2 √(I₁ I₂)/(I₁ + I₂) (1,8e-10), nicht die Phase (3e-14 rad, auch mit Höhenkarte); ohne Verbindung
+  oder mit C_TR = 0 bitgleich; eine zweite Quelle bleibt unberührt.
+
+### Behoben
+
+- Knotenweise Ausführung mit einer Höhenkarte am Spiegel (#173): Der Block versuchte, die Karte
+  am Eingang `height` als Licht weiterzureichen (TypeError); Raytatouille-Blöcke übergehen ihre
+  Dateneingänge `height` und `temperature` jetzt dabei. Test: knotenweise = ganze Pfade mit Höhen-
+  und Temperaturkarte (1e-7; ohne Höhenkarte 1e-9).
+
 ## [0.10.0] - 2026-12-01
 
 ### Neu

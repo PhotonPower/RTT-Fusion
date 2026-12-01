@@ -59,20 +59,27 @@ PART_DERIVED = ("rtt", "runs", "surfaces", "location", "element_type")
 #: Nachtrag 1): the generated system still holds the element, of the system it belongs to
 #: (`rtt_source`, #176); known on every block
 CARRIED = ("rtt", "runs", "rtt_source")
+#: data inputs of a Raytatouille block that change its surface: a height map (#173) and a
+#: temperature map for the thermoreflectance (#177)
+SURFACE_INPUTS = ("height", "temperature")
 
 
 def node_through(node: Node, registry: NodeTypeRegistry) -> dict[str, tuple[str, ...]]:
     """Internal dependencies output -> inputs; default: every output on every light input. A
-    Raytatouille block with the surface input `height` (#173): every output also depends on it
-    (the map changes the surface the light meets)."""
+    Raytatouille block with the surface inputs `height` (#173) or `temperature` (#177): every
+    output also depends on them (the maps change the surface the light meets)."""
     t = registry.get(node.type_id)
     pairs = node.through or (t.through if t is not None else ())
     if pairs:
         out = dict(pairs)
-        if node.type_id.startswith("rtt.") and any(
-            s.name == "height" and s.direction is Direction.IN for s in node_sockets(node, registry)
-        ):
-            out = {o: ins if "height" in ins else (*ins, "height") for o, ins in out.items()}
+        if node.type_id.startswith("rtt."):
+            surface_inputs = [
+                s.name
+                for s in node_sockets(node, registry)
+                if s.name in SURFACE_INPUTS and s.direction is Direction.IN
+            ]
+            for name in surface_inputs:
+                out = {o: ins if name in ins else (*ins, name) for o, ins in out.items()}
         return out
     sockets = node_sockets(node, registry)
     ins = tuple(s.name for s in sockets if s.direction is Direction.IN)

@@ -34,6 +34,19 @@ plus `height_offset`. Höhen zeigen zum einfallenden Licht – wie die Ausgänge
 Raytatouille-Spiegels zeigt in Richtung des einfallenden Lichts). Eine gleichmäßige Höhe h wirkt wie
 der um h zum Licht verschobene Spiegel (`drive` = −h); Test `tests/test_surface_height.py`.
 
+## Temperaturkarten und Thermoreflexion
+
+Eine Temperaturkarte (`temperature_map`, Temperaturerhöhung ΔT in K, Ausdehnung in mm; #177) am
+Eingang `temperature` eines `rtt.mirror` liegt wie eine Höhenkarte in den lokalen Koordinaten x, y
+der Fläche, ihre Mitte auf dem Scheitel plus `height_offset` (dieselbe Verschiebung: beide Karten
+einer geheizten Probe kommen aus demselben Block auf demselben Raster); außerhalb der Karte
+ΔT = 0. Mit dem Thermoreflexionskoeffizienten C_TR (`thermoreflectance`, 1/K; > 0: die heiße
+Stelle reflektiert mehr) ist R = R₀ (1 + C_TR ΔT); der Amplitudenfaktor √(1 + C_TR ΔT) wirkt auf
+jede Reflexion an der Fläche (die Richtung wechselt die Seite der Flächenachse), am Auftreffpunkt
+des Strahls. Die Phase der Reflexion bleibt (Stufe 2 von #177), C_TR hängt nicht von Winkel,
+Polarisation und Wellenlänge ab. Bei modulierter Heizung ist die Karte eine Amplitude und wirkt
+statisch. Test `tests/test_thermoreflectance.py`.
+
 ## Ports
 
 Ein Port ist eine Ebene z = const mit

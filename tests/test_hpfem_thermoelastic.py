@@ -149,6 +149,37 @@ def test_block_with_a_gaussian_spot_and_with_its_image() -> None:
     )
 
 
+def test_temperature_map_is_the_temperature_on_the_grid_of_height() -> None:
+    """#177: `temperature_map` (data type `temperature_map`, for the thermoreflectance of
+    `rtt.mirror`) holds the values of the displayed `temperature` on the grid of `height`; in
+    `hpfem.bonded_part` as well. One solution for all outputs."""
+    from rtt_fusion.graph.hpfem_thermoelastic import BONDED_TYPE
+    from rtt_fusion.graph.thermoreflectance import TemperatureMap
+
+    for t in (TYPE, BONDED_TYPE):
+        assert any(
+            s.name == "temperature_map" and s.accepts == frozenset({"temperature_map"})
+            for s in t.sockets
+        )
+    node = Node("te", TYPE.type_id, params={"spot_power": 0.01, "spot_radius": 0.05, "points": 41})
+    shared: dict[str, Any] = {}
+    tmap = _evaluate(node, "temperature_map", shared=shared)
+    view = _evaluate(node, "temperature", shared=shared)
+    height = _evaluate(node, "height", shared=shared)
+    assert isinstance(tmap, TemperatureMap) and view.image is not None
+    assert np.array_equal(tmap.values, view.image.values)
+    assert tmap.extent == height.extent and tmap.values.shape == height.heights.shape
+    assert tmap.values[20, 20] == tmap.values.max() > 0
+    assert len(shared["hpfem_thermoelastic"]) == 1
+    bonded = _bonded_block()
+    shared = {}
+    btmap = _evaluate_bonded(bonded, "temperature_map", shared)
+    bview = _evaluate_bonded(bonded, "temperature", shared)
+    assert isinstance(btmap, TemperatureMap)
+    assert np.array_equal(btmap.values, bview.image.values)
+    assert len(shared["hpfem_bonded_part"]) == 1
+
+
 def _layered_1d(film: ad.Layer, sub: ad.Layer, frequency: float, q_w_m2: float) -> complex:
     """θ at the surface of a film on a half space heated by q at the surface, 1D (SI)."""
     a, b, _, _ = _film_wave(film, sub, frequency, q_w_m2)

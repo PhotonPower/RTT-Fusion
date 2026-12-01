@@ -65,7 +65,7 @@ from typing import Any
 
 import numpy as np
 
-from rtt_fusion.graph import ray_paths, surface_height
+from rtt_fusion.graph import ray_paths, surface_height, thermoreflectance
 from rtt_fusion.graph.execute import Context, Evaluator, ExecutionError
 from rtt_fusion.graph.field import (
     FieldBundle,
@@ -88,7 +88,7 @@ from rtt_fusion.graph.optics import hexapolar
 from rtt_fusion.graph.planner import link_key
 from rtt_fusion.graph.pose import angles_xyz, offset_of, rotation_xyz
 from rtt_fusion.graph.spectrum import SpectrumBundle, field_to_spectrum, spectrum_image
-from rtt_fusion.graph.validate import node_sockets
+from rtt_fusion.graph.validate import SURFACE_INPUTS, node_sockets
 
 
 def _passed(rec: Any) -> Any:
@@ -416,6 +416,43 @@ def _heights(ctx: Context) -> list[tuple[str, dict[str, Any], str]]:
             except surface_height.HeightError as e:
                 raise ExecutionError("exec.param", f"height: {e}", n.id) from e
         out.append((surfaces[0], cache[key], fp))
+    return out
+
+
+def _reflectances(ctx: Context) -> dict[str, thermoreflectance.Thermoreflectance]:
+    """The thermoreflectance of every Raytatouille block of the present system (#176) whose input
+    `temperature` is linked and whose `thermoreflectance` C_TR is not 0 (#177), by surface id:
+    the temperature map, evaluated through the executor, placed like a height map
+    (`height_offset`). It changes no geometry, so the compiled systems stay; the executor's key
+    holds the map (`validate.node_through`)."""
+    out: dict[str, thermoreflectance.Thermoreflectance] = {}
+    for n in ctx.graph.nodes.values():
+        if not n.type_id.startswith("rtt.") or n.muted or "@" in n.id or not _mine(ctx, n):
+            continue
+        links = ctx.graph.links_to(n.id, "temperature")
+        coefficient = float(n.params.get("thermoreflectance", 0.0) or 0.0)
+        if not links or coefficient == 0.0:
+            continue
+        if ctx.evaluate is None:
+            raise ExecutionError(
+                "exec.input", "temperature: a temperature map needs the executor", n.id
+            )
+        value = ctx.evaluate(*links[0].source)
+        value = value[0] if isinstance(value, list) and value else value
+        if not hasattr(value, "values") or not hasattr(value, "extent"):
+            raise ExecutionError("exec.input", "temperature: connect a temperature map", n.id)
+        surfaces = [str(s) for s in n.params.get("surfaces", [])]
+        if len(surfaces) != 1:
+            raise ExecutionError(
+                "exec.param",
+                "temperature: the block needs exactly one surface for a temperature map",
+                n.id,
+            )
+        offset = tuple(float(v) for v in (n.params.get("height_offset") or [0.0, 0.0])[:2])
+        try:
+            out[surfaces[0]] = thermoreflectance.placed(value, coefficient, (offset[0], offset[1]))
+        except thermoreflectance.ReflectanceError as e:
+            raise ExecutionError("exec.param", f"temperature: {e}", n.id) from e
     return out
 
 
@@ -908,6 +945,7 @@ def _path_light(
     apod = np.exp(-np.sum(pupil * pupil, axis=1) / waist**2) if waist > 0 else np.ones(len(pupil))
     apod = _weighted(apod, group_weight)
     polarised = not fields_wanted and _polarised(ctx)
+    reflectance = _reflectances(ctx)
     _, rec = rt.trace.trace(
         compiled,
         rays,
@@ -917,11 +955,25 @@ def _path_light(
         polarization=fields_wanted or polarised,
     )
     if polarised:
-        return _polarised_rays(ctx, node, compiled, layouts, rec, pupil, apod, path, field, wl), []
+        return (
+            _polarised_rays(
+                ctx, node, compiled, layouts, rec, pupil, apod, path, field, wl, reflectance
+            ),
+            [],
+        )
     if fields_wanted:
         try:
             return [], _fields(
-                rec, pupil, compiled, layouts, path, field, wl, apod, _coherence_source(ctx)
+                rec,
+                pupil,
+                compiled,
+                layouts,
+                path,
+                field,
+                wl,
+                apod,
+                _coherence_source(ctx),
+                reflectance,
             )
         except FieldError as e:
             raise ExecutionError("exec.field", f"path {path}: {e}", node.id) from e
@@ -933,13 +985,15 @@ def _path_light(
         _dark(ctx, node, path, field, wl)
     rows = np.arange(len(idx))
     weight = np.asarray(rec.weight)[rows, last]
+    # thermoreflectance (#177): √(1 + C_TR ΔT) per reflection at a heated surface
+    gain = thermoreflectance.amplitude_factor(reflectance, rec, rows, layouts, rec.slots - 1)
     bundle = RayBundle(
         key=CoherenceKey(_coherence_source(ctx), field, wl, 0),
         wavelength_um=float(compiled.wavelengths_um[wl]),
         position=np.asarray(rec.position)[rows, last],
         direction=np.asarray(rec.direction)[rows, last],
         opl=np.asarray(rec.opl)[rows, last] + _start_opl(rec, rows, _object_index(compiled, wl)),
-        amplitude=(np.sqrt(np.clip(weight, 0.0, None)) * apod[idx]).astype(complex),
+        amplitude=(np.sqrt(np.clip(weight, 0.0, None)) * apod[idx] * gain).astype(complex),
         source_xy=pupil[idx],
         alive=reached,
         path=(path,),
@@ -958,6 +1012,7 @@ def _polarised_rays(
     path: str,
     field: int,
     wl: int,
+    reflectance: dict[str, thermoreflectance.Thermoreflectance] | None = None,
 ) -> list[RayBundle]:
     """The rays of a pure path at the detector as two input polarisations (keys 0 and 1, the
     frame of `_input_polarisations`), each with half the power and its polarisation ray-tracing
@@ -978,6 +1033,7 @@ def _polarised_rays(
     norm = 0.5 * np.sum(np.abs(p_t) ** 2, axis=(1, 2))
     weight = np.asarray(rec.weight)[rows, last]
     s = np.where(norm > 0, weight / np.where(norm > 0, norm, 1.0), 0.0)
+    gain = thermoreflectance.amplitude_factor(reflectance or {}, rec, rows, layouts, last)
     x, y = _input_polarisations(direction[rows, 0].mean(axis=0))
     base = RayBundle(
         key=CoherenceKey(_coherence_source(ctx), field, wl, 0),
@@ -985,9 +1041,9 @@ def _polarised_rays(
         position=np.asarray(rec.position)[rows, last],
         direction=k_last,
         opl=np.asarray(rec.opl)[rows, last] + _start_opl(rec, rows, _object_index(compiled, wl)),
-        amplitude=(np.sqrt(np.clip(s / 2.0, 0.0, None)) * np.asarray(apod)[idx[rows]]).astype(
-            complex
-        ),
+        amplitude=(
+            np.sqrt(np.clip(s / 2.0, 0.0, None)) * np.asarray(apod)[idx[rows]] * gain
+        ).astype(complex),
         source_xy=np.asarray(pupil)[idx[rows]],
         alive=np.ones(len(rows), dtype=bool),
         path=(path,),
@@ -1264,6 +1320,8 @@ def _split_path(
     norm = 0.5 * np.sum(np.abs(p_t) ** 2, axis=(1, 2))
     weight = np.asarray(rec_a.weight)[rows, last]
     s_a = np.where(norm > 0, weight / np.where(norm > 0, norm, 1.0), 0.0)
+    reflectance = _reflectances(ctx)
+    s_a = s_a * thermoreflectance.amplitude_factor(reflectance, rec_a, rows, layouts, last) ** 2
     x, y = _input_polarisations(direction_a[rows, 0].mean(axis=0))
     frame = _carried_frame(np.stack([x, y]), direction_a, rows, pupil, idx, last, rec_a, layouts)
     base = RayBundle(
@@ -1302,7 +1360,7 @@ def _split_path(
             key=CoherenceKey(_coherence_source(ctx), field, wl, p), jones=jones.astype(complex)
         )
         for b in evaluator(ctx, placed, out_name, {in_name: [incident]}):
-            out += _trace_on(ctx, compiled, layouts, path, b, wl, field, fields_wanted)
+            out += _trace_on(ctx, compiled, layouts, path, b, wl, field, fields_wanted, reflectance)
     return out
 
 
@@ -1315,9 +1373,12 @@ def _trace_on(
     wl: int,
     field: int,
     fields_wanted: bool,
+    reflectance: dict[str, thermoreflectance.Thermoreflectance] | None = None,
 ) -> list[Any]:
     """Part B: trace a bundle that a block sent on, and combine OPL, field and polarisation."""
-    return _trace_run(compiled, layouts, f"{path}#B", b, wl, field, fields_wanted)
+    return _trace_run(
+        compiled, layouts, f"{path}#B", b, wl, field, fields_wanted, reflectance=reflectance
+    )
 
 
 def _trace_run(
@@ -1331,6 +1392,7 @@ def _trace_run(
     first: bool = False,
     keep_all: bool = False,
     owner: str | None = None,
+    reflectance: dict[str, thermoreflectance.Thermoreflectance] | None = None,
 ) -> list[Any]:
     """Traces a bundle along the events of the path `run` of `compiled`, starting where the rays
     are, and combines OPL, field and polarisation (the field a·prt·jones goes on as a scalar
@@ -1339,7 +1401,8 @@ def _trace_run(
     the medium there is taken from the first segment. `keep_all` (rays): the bundle keeps every
     ray of `b`, the ones lost on the way marked dead – the image triangulates over the source grid
     and must not bridge the gaps (as along a whole path). `owner`: the block the trace is for –
-    while ray paths are recorded for drawing (`ray_paths`), the trace is noted with it."""
+    while ray paths are recorded for drawing (`ray_paths`), the trace is noted with it.
+    `reflectance`: the thermoreflecting surfaces (#177), √(1 + C_TR ΔT) per reflection at them."""
     import raytatouille as rt
 
     alive = np.flatnonzero(np.asarray(b.alive) & (np.abs(np.asarray(b.amplitude)) > 0))
@@ -1415,7 +1478,11 @@ def _trace_run(
         if b.jones is not None
         else np.array([1.0, 0.0, 0.0], dtype=complex)
     )
-    scale = np.asarray(b.amplitude)[src] * np.sqrt(np.clip(s_b, 0.0, None))
+    scale = (
+        np.asarray(b.amplitude)[src]
+        * np.sqrt(np.clip(s_b, 0.0, None))
+        * thermoreflectance.amplitude_factor(reflectance or {}, rec, rows, layouts, slot)
+    )
     f = scale[:, None] * np.einsum("nij,j->ni", prt_total, jones)
     c = _scalar_along(f)
     safe = np.where(np.abs(c) > 1e-300, c, 1.0)
@@ -1583,9 +1650,11 @@ def _fields(
     wl: int,
     apod: Any,
     source: str = "source",
+    reflectance: dict[str, thermoreflectance.Thermoreflectance] | None = None,
 ) -> list[FieldBundle]:
     """Fields right after the last surface before the detector, one per input polarisation;
-    `source`: the source of their coherence groups (`_coherence_source`)."""
+    `source`: the source of their coherence groups (`_coherence_source`); `reflectance`: the
+    thermoreflecting surfaces (#177)."""
     idx = np.asarray(rec.ray_indices)
     reached = _passed(rec)
     if reached.sum() < 6 or rec.slots < 3:
@@ -1600,6 +1669,7 @@ def _fields(
     norm = 0.5 * np.sum(np.abs(p_t) ** 2, axis=(1, 2))
     weight = np.asarray(rec.weight)[rows, port]
     s = np.where(norm > 0, weight / np.where(norm > 0, norm, 1.0), 0.0)
+    gain = thermoreflectance.amplitude_factor(reflectance or {}, rec, rows, layouts, port)
     # two orthogonal input polarisations transverse to the start direction (unpolarised source)
     x, y = _input_polarisations(k_in.mean(axis=0))
     base = RayBundle(
@@ -1608,9 +1678,9 @@ def _fields(
         position=np.asarray(rec.position)[rows, port],
         direction=k_out,
         opl=np.asarray(rec.opl)[rows, port] + _start_opl(rec, rows, _object_index(compiled, wl)),
-        amplitude=(np.sqrt(np.clip(s / 2.0, 0.0, None)) * np.asarray(apod)[idx[rows]]).astype(
-            complex
-        ),
+        amplitude=(
+            np.sqrt(np.clip(s / 2.0, 0.0, None)) * np.asarray(apod)[idx[rows]] * gain
+        ).astype(complex),
         source_xy=np.asarray(pupil)[idx[rows]],
         alive=np.ones(len(rows), dtype=bool),
         path=(path,),
@@ -2037,8 +2107,11 @@ def _block_nodes(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) 
     if not _nodewise(ctx):
         return []
     compiled, layouts, _, _, _ = _runs(ctx)
+    reflectance = _reflectances(ctx)
     out: list[Any] = []
-    for bundles in inputs.values():
+    for name, bundles in inputs.items():
+        if name in SURFACE_INPUTS:
+            continue  # data on the surface (#173, #177), not light
         for b in bundles or []:
             if not isinstance(b, RayBundle) or b.branch is None:
                 raise ExecutionError(
@@ -2062,6 +2135,7 @@ def _block_nodes(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) 
                 first=b.branch[1] < 0,
                 keep_all=True,
                 owner=node.id,
+                reflectance=reflectance,
             ):
                 traced = traced.evolve(branch=(b.branch[0], i), path=(*b.path, node.id))
                 if fields_next:
@@ -2075,6 +2149,7 @@ def _detector_nodes(ctx: Context, node: Node, inputs: dict[str, Any]) -> Any:
     fields after the last surface and propagates them (H); spectra (S, converted on the link)
     are summed on the pixels."""
     compiled, layouts, _, _, _ = _runs(ctx)
+    reflectance = _reflectances(ctx)
     planned = _input_representation(ctx, node)
     fields_wanted = planned in ("H", "S")
     if not fields_wanted and any(
@@ -2113,6 +2188,7 @@ def _detector_nodes(ctx: Context, node: Node, inputs: dict[str, Any]) -> Any:
                 True,
                 first=b.branch[1] < 0,
                 keep_all=True,
+                reflectance=reflectance,
             )
         fields_wanted = _near_focus(ctx, node, compiled, probe)
     bundles: list[RayBundle] = []
@@ -2140,6 +2216,7 @@ def _detector_nodes(ctx: Context, node: Node, inputs: dict[str, Any]) -> Any:
                 first=b.branch[1] < 0,
                 keep_all=True,
                 owner=node.id,
+                reflectance=reflectance,
             )
             if fields_wanted:
                 fields += traced

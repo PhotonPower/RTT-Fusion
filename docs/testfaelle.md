@@ -572,3 +572,29 @@ fester `seed`; mit 30 weiteren Seeds geprüft. Test: `test_camera_noise.py`.
 | CN7 | `noise` = `expectation` | η μ_p + μ_I t, σ aus Gl. 14 / Anzahl Bilder, DN ungerundet | 10⁻¹² |
 | CN8 | Nachweisgrenze | μ_p.min nach Gl. 26; Bild bei der Schwelle hat SNR 1 (1 und 16 Bilder) | 10⁻¹² |
 | CN9 | Quelle → `optics.detector` → `analysis.camera_noise` → `display.image` | Erwartungswert 1002 e⁻, Einheit e⁻ in der Anzeige | 10⁻⁶ |
+
+## TR1–TR6: Thermoreflexion am Spiegel (#177, Stufe 1)
+
+Eingang `temperature` (Datentyp `temperature_map`) und Parameter `thermoreflectance` C_TR von
+`rtt.mirror`: R = R₀ (1 + C_TR ΔT), Amplitudenfaktor √(1 + C_TR ΔT) je Reflexion an der Fläche am
+Auftreffpunkt (Quelle farzaneh-tr; nur Betrag, nicht Phase). System: Michelson aus Raytatouilles
+Referenzen (`tests/data/michelson.rtt.json`, 5 mm Strahl, 30 Ringe, Kamera 64 × 48 auf 8 × 6 mm);
+Testspiegel und Kamera stehen beide bei (−90°, 0, 0), der Strahl läuft längs ihrer Normalen: Pixel
+(u, v) sieht den Spiegelpunkt (x, y) = (u, v). Test: `test_thermoreflectance.py`.
+
+| Fall | Größe | Sollwert | Ergebnis |
+| --- | --- | --- | --- |
+| TR1 | gleichmäßiges ΔT, Referenzarm stumm; ganze Pfade, knotenweise (1 + C_TR ΔT = 0,99) und Felder H (1 mm Gauß-Strahl, 1,1) | Bild × (1 + C_TR ΔT) | 1e-12 bzw. 1e-9 (gemessen ≤ 1,4e-15, H 2,2e-15) |
+| TR2 | Gauß-Fleck ΔT₀ = 20 K, w = 1 mm bei (0,8; −0,5) mm, C_TR = 1e-4 /K | (heiß − kalt)/(kalt · C_TR) = ΔT(u, v) im beleuchteten Inneren (952 Pixel); gespiegelt in x oder y passt nicht | 1e-2 ΔT₀ (gemessen 6,1e-3; Schranke der linearen Interpolation über die Strahldreiecke ½ R² max\|∂²ΔT\| = 7,1e-3, R ≤ 0,060 mm, Quelle lin-interp-triangle) |
+| TR2 | knotenweise gegen ganze Pfade, mit und ohne Höhenkarte (#173) am selben Spiegel | dasselbe Bild | 1e-9 (gemessen 1e-15); mit Höhenkarte 1e-7 (gemessen 4,3e-9: Neigung der Karte, vektorielles Bild knotenweise, W43) |
+| TR3 | Michelson, vier Referenzstellungen λ/(8 n) (n der Luft aus Raytatouille), C_TR ΔT = −0,5 | Phase unverändert; Kontrast V = 2 √(I₁ I₂)/(I₁ + I₂) mit den Armen einzeln (je der andere stumm) = 0,9428 | Phase 1e-9 rad (gemessen 3e-14), Kontrast 1e-9 (gemessen 1,8e-10), kalt V = 1 (2e-10) |
+| TR3 | Sinus-Höhenkarte (A = 30 nm, #173) plus Gauß-Fleck (C_TR = 1e-2 /K) | Phase = die der Höhenkarte allein; Kontrast sinkt im Fleck | 1e-9 rad (gemessen 9e-16); Kontraständerung 3,6e-3 |
+| TR4 | ohne Verbindung (C_TR ≠ 0), mit Verbindung und C_TR = 0; Karte mit NaN; 1 + C_TR ΔT < 0; Höhenkarte am Eingang `temperature` | Bild wie ohne Karte; `exec.param`; `graph.data_type_mismatch` | bitgleich |
+| TR5 | zwei Michelson als zwei Quellen (#176, beide mit Fläche `M2`), Temperatur am Testspiegel des einen bzw. des anderen | Kamera des anderen Systems unverändert, die des heißen ändert sich | bitgleich |
+| TR6 | `hpfem.thermoelastic`, `hpfem.bonded_part`: Ausgang `temperature_map` | Werte der Ansicht `temperature` auf dem Raster von `height`; eine Lösung für alle Ausgänge | exakt (ohne hp-FEM übersprungen; `test_hpfem_thermoelastic.py`) |
+
+Grenzen (Stufe 1): keine temperaturabhängige Phase der Reflexion (Stufe 2), C_TR unabhängig von
+Einfallswinkel, NA, Polarisation und Wellenlänge, keine Thermoreflexion durchsichtiger Schichten
+(dn/dT, #175); bei modulierter Heizung wirkt die Amplitude der Karte statisch. Offen aus der
+Abnahme des Issues: die Kette mit dem Referenzfall Epoxid auf Aluminium (hp-FEM-Lauf, auf dem
+Server).

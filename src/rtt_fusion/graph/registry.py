@@ -32,6 +32,9 @@ TWO_SIDED = (
 #: a height map laid onto a block's Raytatouille surface (#173): the deformation of the sample
 #: (`hpfem.thermoelastic`) or a measured topography; heights towards the incident light, mm
 HEIGHT_INPUT = data_in("height", "height_map", "height")
+#: a temperature map on a block's reflecting surface (#177): the temperature rise of the sample
+#: (`hpfem.thermoelastic`), K; with `thermoreflectance` C_TR it changes the reflectance
+TEMPERATURE_INPUT = data_in("temperature", "temperature_map", "temperature")
 
 TWO_SIDED_THROUGH = (("back_out", ("front_in",)), ("front_out", ("back_in",)))
 
@@ -251,8 +254,8 @@ def builtin_registry() -> NodeTypeRegistry:
                     "point",
                     [0.0, 0.0],
                     unit="mm",
-                    description="where the centre of a height map at the input height lies on the "
-                    "surface (local x, y)",
+                    description="where the centre of a height map at the input height (and of a "
+                    "temperature map at the input temperature) lies on the surface (local x, y)",
                 ),
                 ParamSpec(
                     "height_outside",
@@ -261,10 +264,18 @@ def builtin_registry() -> NodeTypeRegistry:
                     options=("zero", "edge"),
                     description="the height beyond the map: 0 or the value at its edge",
                 ),
+                ParamSpec(
+                    "thermoreflectance",
+                    "number",
+                    0.0,
+                    unit="1/K",
+                    description="thermoreflectance coefficient C_TR: R = R0 (1 + C_TR ΔT) with the "
+                    "temperature map at the input temperature (magnitude only; 0: off)",
+                ),
             ),
             (("out", ("in",)),),
             dynamic_sockets=True,
-            extra_sockets=(data_in("drive", "drive", "drive"), HEIGHT_INPUT),
+            extra_sockets=(data_in("drive", "drive", "drive"), HEIGHT_INPUT, TEMPERATURE_INPUT),
             ports=(PortSpec("front", "in", "out", "front"),),
             description="Mirror (one surface, reflecting)",
         )

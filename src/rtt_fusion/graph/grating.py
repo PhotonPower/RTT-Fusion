@@ -21,6 +21,11 @@ light's side of exit for "transmitted", towards the incident side for "reflected
   m·2π·x/Λ, i.e. OPL + m·λ·x/Λ,
 - all orders keep the coherence key of the incident bundle (they interfere where they overlap).
 
+Moving the sample (a z-scan, a tolerance): the input `drive` (along the normal, set by a meta
+block) and the pose input (R26) move the Raytatouille surface the block replaced
+(`backend_rtt._offsets`, `_rigid`); the table does not depend on where the periodic sample
+stands – the light's path to the moved plane brings each order's phase k·dz·(cos θ_m + cos θ_in).
+
 Rays whose order is evaporating or whose (λ, σ) lies outside the table or near a Rayleigh anomaly
 (`jones_table.near_rayleigh_anomaly`) are dropped with a log line.
 
@@ -54,6 +59,7 @@ from rtt_fusion.graph.model import (
     ParamSpec,
     PortFrame,
     PortSpec,
+    data_in,
     light_in,
     light_out,
 )
@@ -603,6 +609,10 @@ def port_frames(n: Node) -> dict[str, PortFrame]:
     }
 
 
+#: the input a meta block's drive links into: the block moves along its normal (R19b, like a
+#: mirror); its pose input (R26) moves it rigidly – both by moving the surface it replaced
+DRIVE = data_in("drive", "drive", "drive")
+
 TYPE = NodeType(
     "fg.grating",
     Category.SPLITTER,
@@ -610,8 +620,17 @@ TYPE = NodeType(
         light_in("in", "RHS", "front"),
         light_out("out", "RHS", "front", label="orders"),
         light_out("back_out", "RHS", "back", label="transmitted orders"),
+        DRIVE,
     ),
     (
+        ParamSpec(
+            "drive",
+            "number",
+            0.0,
+            unit="mm",
+            description="shift along the surface normal (set by a meta block's drive, e.g. a "
+            "z-scan): moves the replaced surface, the solution stays",
+        ),
         ParamSpec(
             "table",
             "file",
@@ -703,6 +722,7 @@ TYPE = NodeType(
     scatter=SCATTER,
     port_frames=lambda n: port_frames(n),
     description="Periodic sample (FourierGrating table): diffraction orders as channels",
+    extra_sockets=(DRIVE,),  # documents whose blocks stored their sockets before
 )
 
 grating.representations = frozenset("RHS")  # type: ignore[attr-defined]

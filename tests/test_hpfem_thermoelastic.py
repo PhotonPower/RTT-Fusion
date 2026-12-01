@@ -14,12 +14,19 @@ Reference cases (independent of the adapter):
   μ = √(2κ/(ρc ω)): at its centre θ = q/(κσ), σ = (1 − i)/μ – amplitude q μ/(κ√2), phase lag 45°.
 - R-T4 a film on the substrate, modulated: amplitude and phase at the centre against the 1D
   solution of the layered half space (a 3 × 3 system; the reflection of the effusivities).
+- R-S1 (#178) a film with a uniform free shrinkage s on a stiffer substrate, much wider than
+  thick: at the centre the film is in uniaxial strain (in-plane strain 0, σ_zz = 0), from Hooke's
+  law ε_zz = −s (1 + ν)/(1 − ν), so the surface sinks by s t (1 + ν)/(1 − ν). The free edge of the
+  film pulls on the substrate with the line force σ t, σ = E_f s/(1 − ν_f); a ring of tangential
+  line force on a half space (Cerruti) moves the centre by (1 + ν_s)(1 − 2ν_s) σ t/E_s at most,
+  independent of the radius: a relative error ≤ 0.5 E_f/E_s.
 
 Needs hp-FEM with the boundary heat flux and the axisymmetric heat conduction (skips otherwise).
 """
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from typing import Any
 
@@ -251,6 +258,81 @@ def test_block_with_a_void() -> None:
         _evaluate(
             Node("v", TYPE.type_id, params={**base, "defects": [dict(void, x=0.1)]}), "height"
         )
+
+
+def _film(shrinkage: float, youngs_modulus: float = 3e9) -> ad.Layer:
+    """A resin film 10 µm thick (E 3 GPa, ν 0.35)."""
+    return ad.Layer("resin", 0.01, 0.2, 60e-6, youngs_modulus, 0.35, 1.8e6, shrinkage)
+
+
+def test_r_s1_shrinking_film_on_a_stiff_substrate() -> None:
+    s, film = 0.01, _film(0.01)
+    expected = -s * film.thickness_mm * (1 + film.poisson_ratio) / (1 - film.poisson_ratio)
+    r = np.linspace(0.0, 0.1, 11)
+    errors = []
+    for stiffer in (SI, ad.Layer("stiff", 0.0, 148.0, 2.6e-6, 1000 * 3e9, 0.28)):
+        sol = ad.solve([film, stiffer], r, np.zeros_like(r), 1.0, 1.0, spot_mm=0.1)
+        error = abs(sol.uz_mm[0] / expected - 1)
+        assert error < 0.5 * film.youngs_modulus / stiffer.youngs_modulus
+        errors.append(error)
+    assert errors[1] < errors[0] / 10  # the edge's pull on the substrate: ∝ E_f/E_s
+
+
+def test_shrinkage_and_heating_add_up() -> None:
+    r = np.linspace(0.0, 0.15, 151)
+    e = ad.gaussian(0.01, 0.05, r)
+    args: dict[str, Any] = {"domain_radius_mm": 2.0, "spot_mm": 0.075}
+    plain = ad.solve([dataclasses.replace(_film(0.0), shrinkage=0.0), SI], r, e, 0.65, **args)
+    unset = ad.Layer("resin", 0.01, 0.2, 60e-6, 3e9, 0.35, 1.8e6)
+    zero = ad.solve([unset, SI], r, e, 0.65, **args)
+    assert np.abs(zero.uz_mm - plain.uz_mm).max() < 1e-12 * plain.uz_mm[0]  # s = 0: nothing
+    alone = ad.solve([_film(0.002), SI], r, np.zeros_like(r), 0.65, **args)
+    both = ad.solve([_film(0.002), SI], r, e, 0.65, **args)
+    assert alone.uz_mm[0] < 0 < plain.uz_mm[0]
+    assert np.allclose(both.uz_mm, plain.uz_mm + alone.uz_mm, rtol=0, atol=1e-9 * plain.uz_mm[0])
+    assert np.abs(both.temperature_k - plain.temperature_k).max() < 1e-12 * plain.temperature_k[0]
+
+
+def test_block_with_shrinkage() -> None:
+    film = {"name": "resin", "thickness": 0.01, "conductivity": 0.2, "expansion": 60e-6}
+    film |= {"youngs_modulus": 3e9, "poisson_ratio": 0.35, "heat_capacity": 1.8e6}
+    base = {"spot_power": 0.0, "spot_radius": 0.05, "points": 21, "domain_radius": 1.0}
+    stack = [dict(film, shrinkage=0.01), SILICON]
+    shared: dict[str, Any] = {}
+    by_layer = _evaluate(
+        Node("a", TYPE.type_id, params={**base, "stack": stack}), "report", {}, shared
+    )
+    expected = -0.01 * 0.01 * 1.35 / 0.65 * 1e6  # nm
+    assert by_layer["centre_displacement_nm"] == pytest.approx(expected, rel=1e-2)
+    # the same s as a map of the top layer (its parameter then unused)
+    ext = (-0.2, 0.2, -0.2, 0.2)
+    flat = Image(np.full((20, 20), 0.01), ext)
+    from_map = _evaluate(
+        Node("b", TYPE.type_id, params={**base, "stack": [film, SILICON]}),
+        "report",
+        {"shrinkage": [flat]},
+        shared,
+    )
+    assert from_map["centre_displacement_nm"] == pytest.approx(
+        by_layer["centre_displacement_nm"], rel=1e-9
+    )
+    # a shrunk patch narrower than the image: the surface sinks in the patch only
+    uu, vv = np.meshgrid(*(np.linspace(-0.19, 0.19, 20),) * 2)
+    patch = Image(np.where(np.hypot(uu, vv) < 0.1, 0.01, 0.0), ext)
+    height = _evaluate(
+        Node("c", TYPE.type_id, params={**base, "stack": [film, SILICON]}),
+        "height",
+        {"shrinkage": [patch]},
+        shared,
+    )
+    assert height.heights[10, 10] < 0.9 * expected * 1e-6 < 0
+    assert abs(height.heights[0, 0]) < 0.1 * abs(expected) * 1e-6
+    with pytest.raises(ExecutionError, match="static"):
+        _evaluate(
+            Node("d", TYPE.type_id, params={**base, "stack": stack, "frequency": 10.0}), "height"
+        )
+    with pytest.raises(ExecutionError, match="above the substrate"):
+        _evaluate(Node("e", TYPE.type_id, params=base), "height", {"shrinkage": [flat]})
 
 
 def test_block_errors() -> None:

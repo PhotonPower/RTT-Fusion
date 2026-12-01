@@ -23,6 +23,15 @@ length √(2κ/(ρc ω)) – the depth the signal comes from – is in the repor
 A void (`defects`: one cylinder on the axis – depth of its top below the surface, height, radius,
 mm) is left out of the mesh: no heat and no stress cross its walls. Off-axis voids and 3D come with
 TM3.
+
+Shrinkage (#178 S1; a curing resin, glue or lacquer): every layer of `stack` may carry
+`shrinkage`, the linear free shrinkage s (dimensionless; > 0 shrinks, < 0 swells), an isotropic
+eigenstrain −s I that adds to the thermal strain (steady heating only: it is static). The input
+`shrinkage` (an `imaging.Image` of s on the sample, dimensionless, the grid and extent in mm like
+the heating image) gives the top layer a profile s(r) in its place: the azimuthal mean about the
+axis of the model (the heating spot's centre), beyond the image its outermost ring. A shrinking
+film lowers the surface (u_z < 0). Without a heating (`spot_power` 0) the block computes the
+shrinkage alone.
 """
 
 from __future__ import annotations
@@ -58,6 +67,7 @@ TYPE = NodeType(
     Category.DATA,
     (
         data_in("heating", "result", "heating"),
+        data_in("shrinkage", "result", "shrinkage"),
         data_out("height", "height_map", "height"),
         data_out("temperature", "result", "temperature"),
         data_out("profile", "result", "profile"),
@@ -72,7 +82,8 @@ TYPE = NodeType(
             [SILICON],
             description="layers from the top down: name, thickness (mm; 0 for the substrate, the "
             "last one), conductivity (W/(m K)), expansion (1/K), youngs_modulus (Pa), "
-            "poisson_ratio, heat_capacity (ρc, J/(m³ K); for modulated heating)",
+            "poisson_ratio, heat_capacity (ρc, J/(m³ K); for modulated heating), shrinkage "
+            "(linear free shrinkage s, eigenstrain −s I; > 0 shrinks; steady only; default 0)",
         ),
         ParamSpec(
             "absorptance",
@@ -150,7 +161,7 @@ TYPE = NodeType(
         ),
     ),
     description="Thermoelastic deformation of a laser-heated sample (hp-FEM, axisymmetric, "
-    "steady)",
+    "steady or modulated; layers may shrink)",
 )
 
 
@@ -195,8 +206,8 @@ def _void(node: Node) -> ad.Defect | None:
         raise ExecutionError("exec.param", f"defects: {e}", node.id) from e
 
 
-def _computed(ctx: Context, node: Node, heating: Any) -> dict[str, Any]:
-    """The solution and the output grid, computed once per parameters and heating."""
+def _computed(ctx: Context, node: Node, heating: Any, shrinkage: Any = None) -> dict[str, Any]:
+    """The solution and the output grid, computed once per parameters and inputs."""
     params = dict(node.params)
     frequency = float(params.get("frequency", 0.0) or 0.0)
     if frequency > 0 and not ad.modulated_available():
@@ -220,6 +231,10 @@ def _computed(ctx: Context, node: Node, heating: Any) -> dict[str, Any]:
             "stack: modulated heating needs heat_capacity (ρc) for every layer",
             node.id,
         )
+    if frequency > 0 and any(layer.shrinkage for layer in layers):
+        raise ExecutionError(
+            "exec.param", "stack: shrinkage is static: give it with steady heating", node.id
+        )
     absorptance = float(params.get("absorptance", 0.65))
     h = hashlib.sha1(json.dumps(params, sort_keys=True, default=str).encode())
     if heating is not None:
@@ -229,6 +244,18 @@ def _computed(ctx: Context, node: Node, heating: Any) -> dict[str, Any]:
             )
         h.update(np.ascontiguousarray(heating.values, dtype=float).tobytes())
         h.update(json.dumps(list(heating.extent)).encode())
+    if shrinkage is not None:
+        if not isinstance(shrinkage, Image):
+            raise ExecutionError(
+                "exec.input", "shrinkage: an image of the top layer's shrinkage s", node.id
+            )
+        if frequency > 0:
+            raise ExecutionError(
+                "exec.input", "shrinkage is static: give it with steady heating", node.id
+            )
+        h.update(b"shrinkage")
+        h.update(np.ascontiguousarray(shrinkage.values, dtype=float).tobytes())
+        h.update(json.dumps(list(shrinkage.extent)).encode())
     key = h.hexdigest()
     memo = ctx.shared.setdefault("hpfem_thermoelastic", {})
     if key in memo:
@@ -260,7 +287,8 @@ def _computed(ctx: Context, node: Node, heating: Any) -> dict[str, Any]:
     if domain <= 0:
         ring = irradiance * np.gradient(r_mm) * r_mm
         cum = np.cumsum(ring)
-        r99 = float(r_mm[min(int(np.searchsorted(cum, 0.999 * cum[-1])), len(r_mm) - 1)])
+        at = int(np.searchsorted(cum, 0.999 * cum[-1])) if cum[-1] > 0 else len(r_mm) - 1
+        r99 = float(r_mm[min(at, len(r_mm) - 1)])
         domain = 100.0 * max(r99, 1e-6)
         if frequency > 0:  # the thermal wave has died out 10 diffusion lengths beyond the spot
             mu = max(layer.diffusion_length_mm(frequency) for layer in layers)
@@ -268,6 +296,12 @@ def _computed(ctx: Context, node: Node, heating: Any) -> dict[str, Any]:
     domain = max(domain, 1.5 * math.sqrt(2) * reach)
     if void is not None:  # the void well inside the domain
         domain = max(domain, 3 * (void.depth_mm + void.height_mm), 3 * void.radius_mm)
+    top_shrinkage = None
+    if shrinkage is not None:
+        try:
+            top_shrinkage = ad.ring_mean(shrinkage.values, shrinkage.extent, centre)
+        except ValueError as e:
+            raise ExecutionError("exec.input", f"shrinkage: {e}", node.id) from e
     ctx.report(0.1, f"{node.name or node.id}: hp-FEM, domain {domain:.3g} mm")
     try:
         sol = ad.solve(
@@ -281,6 +315,7 @@ def _computed(ctx: Context, node: Node, heating: Any) -> dict[str, Any]:
             spot_mm=spot,
             frequency_hz=frequency,
             void=void,
+            top_shrinkage=top_shrinkage,
         )
     except (ValueError, RuntimeError) as e:
         raise ExecutionError("exec.solver", f"hp-FEM: {e}", node.id) from e
@@ -290,7 +325,7 @@ def _computed(ctx: Context, node: Node, heating: Any) -> dict[str, Any]:
 
 
 def thermoelastic(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) -> Any:
-    c = _computed(ctx, node, _first(inputs.get("heating")))
+    c = _computed(ctx, node, _first(inputs.get("heating")), _first(inputs.get("shrinkage")))
     sol: ad.Solution = c["solution"]
     u, v, extent, centre = c["u"], c["v"], c["extent"], c["centre"]
     if socket == "height":

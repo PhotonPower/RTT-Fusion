@@ -6,6 +6,16 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ### Neu
 
+- **Schrumpf in `hpfem.thermoelastic`** (#178, Stufe S1): je Schicht des `stack` der lineare freie
+  Schrumpf `shrinkage` (s, dimensionslos, Vorgabe 0; s > 0 schrumpft), an hp-FEM als isotrope
+  Eigendehnung −s I (achsensymmetrisch mit Umfangsanteil); er addiert sich im Löser zur thermischen
+  Dehnung. Der neue Eingang `shrinkage` (ein `imaging.Image` von s auf der Probe) gibt der obersten
+  Schicht ein Profil s(r) an Stelle ihres Parameters (Ringmittel um die Achse des Modells). Schrumpf
+  ist statisch: nur mit stationärer Heizung; ohne Heizung (`spot_power` 0) rechnet der Block den
+  Schrumpf allein. Referenzfall R-S1: Harzfilm 10 µm mit s = 1 % auf einem steiferen Substrat,
+  einachsig gedehnt, Oberfläche um s t (1 + ν)/(1 − ν) abgesenkt – auf Silizium 4,5e-3 (Toleranz
+  0,5 E_f/E_s = 1,2e-2, Zug des freien Filmrands), auf einem 1000-mal steiferen Substrat 2,0e-4
+  (Toleranz 5e-4); Schrumpf 0 ändert nichts, Schrumpf und Heizung überlagern sich linear.
 - **Lunker in `hpfem.thermoelastic`** (Konzept #165, Rest von TM2): `defects` – ein zylindrischer
   Hohlraum auf der Achse (Tiefe seiner Oberkante, Höhe, Radius); seine Zellen fehlen im Netz,
   seine Wände sind adiabatisch und spannungsfrei. Referenzfälle: ein breiter Lunker unter einer

@@ -19,6 +19,12 @@ diffusion length μ = √(2κ/(ρc ω)) of every layer.
 A void (a shrinkage cavity, "Lunker"; TM2) is a cylinder on the axis below the surface: its cells
 are left out of the mesh, so its walls are adiabatic and free of traction (`Defect`).
 
+Shrinkage (#178 S1, a curing resin, glue or lacquer): every layer may carry a linear free
+shrinkage s (dimensionless; s > 0 shrinks, s < 0 swells), the isotropic eigenstrain −s I of
+hp-FEM's `ElasticitySetup.shrinkage` (in the axisymmetric form the hoop part too); the top layer
+may instead take a profile s(r). It adds to the thermal strain α ΔT. A shrinking film on a stiff
+substrate lowers the surface: u_z = −s t (1 + ν)/(1 − ν) under a wide film (uniaxial strain).
+
 Units: hp-FEM computes SI (metres, W/m², K, Pa); every conversion happens here (AGENTS.md rule
 3): lengths mm ↔ m, irradiance W/mm² ↔ W/m². Powers of the axisymmetric problem are per radian
 (×2π for the body).
@@ -79,6 +85,7 @@ class Layer:
     youngs_modulus: float  # E [Pa]
     poisson_ratio: float  # ν
     heat_capacity: float = 0.0  # ρc [J/(m³ K)] (modulated heating)
+    shrinkage: float = 0.0  # linear free shrinkage s (eigenstrain −s I; > 0 shrinks)
 
     def diffusion_length_mm(self, frequency_hz: float) -> float:
         """μ = √(2κ/(ρc ω)) in mm (inf for steady heating or without ρc)."""
@@ -97,6 +104,7 @@ class Layer:
             float(d["youngs_modulus"]),
             float(d["poisson_ratio"]),
             float(d.get("heat_capacity", 0.0)),
+            float(d.get("shrinkage", 0.0) or 0.0),
         )
 
 
@@ -144,34 +152,51 @@ def gaussian(power_w: float, radius_mm: float, r_mm: FloatArray) -> FloatArray:
     return out
 
 
+def _pixel_centres(
+    shape: tuple[int, ...], extent: tuple[float, float, float, float]
+) -> tuple[FloatArray, FloatArray]:
+    ny, nx = shape
+    u0, u1, v0, v1 = extent
+    u = u0 + (np.arange(nx) + 0.5) * (u1 - u0) / nx
+    v = v0 + (np.arange(ny) + 0.5) * (v1 - v0) / ny
+    uu, vv = np.meshgrid(u, v)
+    return uu, vv
+
+
+def ring_mean(
+    values: FloatArray, extent: tuple[float, float, float, float], centre: tuple[float, float]
+) -> tuple[FloatArray, FloatArray]:
+    """(radii mm, mean) of an image about `centre` (mm): the azimuthal mean in rings one pixel
+    wide (NaN pixels left out), the first ring's mean repeated at r = 0."""
+    values = np.asarray(values, dtype=float)
+    ny, nx = values.shape
+    uu, vv = _pixel_centres(values.shape, extent)
+    step = min((extent[1] - extent[0]) / nx, (extent[3] - extent[2]) / ny)
+    ring = np.floor(np.hypot(uu - centre[0], vv - centre[1]) / step).astype(int).ravel()
+    finite = np.isfinite(values).ravel()
+    count = np.bincount(ring[finite])
+    sums = np.bincount(ring[finite], weights=values.ravel()[finite])
+    keep = count > 0
+    if not keep.any():
+        raise ValueError("the image holds no finite value")
+    radii = (np.arange(len(count)) + 0.5) * step
+    means = sums[keep] / count[keep]
+    return np.concatenate([[0.0], radii[keep]]), np.concatenate([[means[0]], means])
+
+
 def radial_profile(
     values: FloatArray, extent: tuple[float, float, float, float]
 ) -> tuple[FloatArray, FloatArray, tuple[float, float]]:
     """(radii mm, irradiance W/mm², centre (u, v) mm) of an image: the azimuthal mean about the
     power centroid, in rings one pixel wide."""
-    ny, nx = values.shape
-    u0, u1, v0, v1 = extent
-    du, dv = (u1 - u0) / nx, (v1 - v0) / ny
-    u = u0 + (np.arange(nx) + 0.5) * du
-    v = v0 + (np.arange(ny) + 0.5) * dv
-    uu, vv = np.meshgrid(u, v)
+    uu, vv = _pixel_centres(values.shape, extent)
     w = np.clip(np.asarray(values, dtype=float), 0.0, None)
     total = float(w.sum())
     if total <= 0:
         raise ValueError("the heating image carries no power")
     cu, cv = float((w * uu).sum() / total), float((w * vv).sum() / total)
-    r = np.hypot(uu - cu, vv - cv)
-    step = min(du, dv)
-    ring = np.floor(r / step).astype(int)
-    count = np.bincount(ring.ravel())
-    sums = np.bincount(ring.ravel(), weights=w.ravel())
-    keep = count > 0
-    radii = (np.arange(len(count)) + 0.5) * step
-    return (
-        np.concatenate([[0.0], radii[keep]]),
-        np.concatenate([[sums[keep][0] / count[keep][0]], sums[keep] / count[keep]]),
-        (cu, cv),
-    )
+    r, mean = ring_mean(w, extent, (cu, cv))
+    return r, mean, (cu, cv)
 
 
 def _graded(
@@ -249,6 +274,46 @@ def _with_void(
     return rs, zs, owner
 
 
+def _layer_tops(layers: list[Layer]) -> list[float]:
+    """Depth (mm) of the top of every layer below the surface (the first 0)."""
+    tops = [0.0]
+    for layer in layers[:-1]:
+        tops.append(tops[-1] + layer.thickness_mm)
+    return tops
+
+
+def _shrinkage_grid(
+    layers: list[Layer],
+    z_nodes: list[float],
+    domain_mm: float,
+    top_profile: tuple[FloatArray, FloatArray] | None,
+) -> tuple[list[list[float]], FloatArray] | None:
+    """Axes (r, z in m) and values of the shrinkage s(r, z) as a grid field, or None without any:
+    constant in every layer (the top one s(r) from `top_profile`, radii in mm), the jumps at the
+    interfaces kept sharp by two grid lines a hair (1e-6 of the thinnest cell) apart – the
+    quadrature points lie inside the cells, never between them."""
+    if top_profile is None and not any(layer.shrinkage for layer in layers):
+        return None
+    if top_profile is None:
+        r_axis, top = np.array([0.0]), np.array([layers[0].shrinkage])
+    else:
+        r_axis, top = (np.asarray(x, dtype=float) for x in top_profile)
+        if r_axis[-1] < domain_mm:  # beyond the profile its last value
+            r_axis, top = np.append(r_axis, domain_mm * 1.001), np.append(top, top[-1])
+    hair = 1e-6 * float(np.min(np.diff(z_nodes)))
+    tops = _layer_tops(layers)
+    z_axis: list[float] = []
+    columns: list[FloatArray] = []
+    for k, layer in enumerate(layers):
+        upper = -tops[k] - (hair if k else 0.0)
+        lower = z_nodes[0] if k == len(layers) - 1 else -tops[k + 1] + hair
+        column = top if k == 0 else np.full_like(r_axis, layer.shrinkage)
+        z_axis += [upper, lower]
+        columns += [column, column]
+    values = np.stack(columns[::-1], axis=1)  # [r, z] with z increasing
+    return [list(r_axis * M_PER_MM), [z * M_PER_MM for z in z_axis[::-1]]], values
+
+
 def solve(
     layers: list[Layer],
     r_mm: FloatArray,
@@ -260,24 +325,33 @@ def solve(
     spot_mm: float | None = None,
     frequency_hz: float = 0.0,
     void: Defect | None = None,
+    top_shrinkage: tuple[FloatArray, FloatArray] | None = None,
 ) -> Solution:
     """Temperature rise and surface displacement of the axisymmetric sample heated by the
     irradiance profile `irradiance(r_mm)` (W/mm², zero beyond the last radius); with
     `frequency_hz` > 0 the irradiance is the amplitude of a modulated heating and amplitudes and
-    phase lags come back; `void` a cavity on the axis."""
+    phase lags come back; `void` a cavity on the axis; `top_shrinkage` (radii mm, s) the shrinkage
+    profile of the top layer in place of its `shrinkage` (its last value beyond the last radius).
+    The layers' shrinkage adds to the thermal strain (with a modulated heating it is a static
+    load added to the amplitude: give it with steady heating only)."""
     hp = _hp()
     r_mm = np.asarray(r_mm, dtype=float)
     irradiance = np.asarray(irradiance, dtype=float)
     if not layers:
         raise ValueError("the sample needs at least the substrate")
-    if spot_mm is None:  # the radius that holds 99.9 % of the power
+    if spot_mm is None:  # the radius that holds 99.9 % of the power (all of r without heating)
         ring = irradiance * np.gradient(r_mm) * r_mm
         cum = np.cumsum(ring)
-        spot_mm = float(r_mm[min(int(np.searchsorted(cum, 0.999 * cum[-1])), len(r_mm) - 1)])
+        at = int(np.searchsorted(cum, 0.999 * cum[-1])) if cum[-1] > 0 else len(r_mm) - 1
+        spot_mm = float(r_mm[min(at, len(r_mm) - 1)])
     spot_mm = max(spot_mm, 1e-6)
     modulated = frequency_hz > 0
     if modulated and any(layer.heat_capacity <= 0 for layer in layers):
         raise ValueError("modulated heating needs the heat capacity ρc of every layer")
+    if modulated and (top_shrinkage is not None or any(layer.shrinkage for layer in layers)):
+        raise ValueError("shrinkage is static: give it with steady heating (frequency 0)")
+    if top_shrinkage is not None and layers[0].thickness_mm <= 0:
+        raise ValueError("a shrinkage profile needs a layer above the substrate")
     r_nodes, z_nodes, owner = _meridian(
         layers, spot_mm, domain_radius_mm, cells_per_spot, frequency_hz if modulated else 0.0
     )
@@ -352,6 +426,9 @@ def solve(
     es.thermal_expansion = {k + 1: layer.expansion for k, layer in enumerate(layers)}
     es.temperature = t
     es.reference_temperature = 0.0
+    shrinkage = _shrinkage_grid(layers, z_nodes, domain_radius_mm, top_shrinkage)
+    if shrinkage is not None:  # adds to the thermal strain
+        es.set_shrinkage_grid(hp.GridField2D(shrinkage[0], shrinkage[1].ravel()))
     es.axisymmetric = True
     es.axis_tag = AXIS
     es.displacements = [hp.DisplacementCondition2D(BOTTOM, [True, True])]

@@ -36,6 +36,9 @@ Reference cases (independent of the adapter):
 - BP2 one α everywhere, a uniform ΔT, the bottom sliding: free expansion without stress,
   u = α ΔT (r, z − z_bottom) – linear, so the FE space holds it exactly.
 - BP3 part and adhesive as wide as the domain are the layered stack (the same problem).
+- BP4 the input `shrinkage` of the bonded part is the adhesive's profile: a uniform map equals
+  the adhesive's parameter; linear elasticity: the strokes of a disc and of its complement add up
+  to the stroke of the whole map (superposition).
 
 Needs hp-FEM with the boundary heat flux and the axisymmetric heat conduction (skips otherwise).
 """
@@ -435,6 +438,9 @@ def test_r_l1_transparent_film_modulated() -> None:
         assert abs(measured) == pytest.approx(abs(expected), rel=tol)
         assert math.degrees(np.angle(measured / expected)) == pytest.approx(0.0, abs=0.3)
     assert sol.interfaces_mm[0][0] == sol.uz_mm[0]
+    # the index part alone (#175 L2): the amplitude of (dn/dT) ∫ ΔT dz
+    assert sol.index_path_mm is not None
+    assert sol.index_path_mm[0] == pytest.approx(abs(dn_dt * integral), rel=2e-3)
 
 
 def test_r_l2_shrinking_transparent_film() -> None:
@@ -447,6 +453,7 @@ def test_r_l2_shrinking_transparent_film() -> None:
     assert sol.interfaces_mm.shape == (2, len(sol.r_mm))
     assert sol.optical_path_mm[0] == pytest.approx(1.5 * thickness, rel=5e-4)
     assert abs(sol.interfaces_mm[1][0]) < 5e-4 * abs(thickness)  # the substrate stays
+    assert sol.index_path_mm is not None and not sol.index_path_mm.any()  # no heating
 
 
 def test_block_with_a_transparent_layer() -> None:
@@ -465,6 +472,15 @@ def test_block_with_a_transparent_layer() -> None:
     report = _evaluate(node, "report", shared=shared)
     assert isinstance(opl, HeightMap)
     assert opl.heights[10, 10] * 1e6 == pytest.approx(report["optical_path_centre_nm"], rel=1e-6)
+    # the index path (#175 L2): Δ(OPL) less the thickness change n (u_top − u_bottom)
+    index = _evaluate(node, "index_path", shared=shared)
+    thickness = interfaces[0].heights - interfaces[1].heights
+    assert (
+        np.abs(index.heights - (opl.heights - 1.55 * thickness)).max()
+        < 1e-9 * np.abs(opl.heights).max()
+    )
+    assert index.heights[10, 10] < 0  # dn/dT < 0
+    assert index.heights[10, 10] * 1e6 == pytest.approx(report["index_path_centre_nm"], rel=1e-6)
     assert len(report["interfaces_centre_nm"]) == 2
     profile = _evaluate(node, "profile", shared=shared)
     assert "Δ(OPL) (nm)" in [c.name for c in profile.curves]
@@ -472,6 +488,8 @@ def test_block_with_a_transparent_layer() -> None:
     assert len(phases) == 2 and not phases[1].image.values.any() and "steady" in phases[1].title
     assert len(shared["hpfem_thermoelastic"]) == 1
     opaque = _evaluate(Node("o", TYPE.type_id, params={**base, "points": 5}), "optical_path")
+    assert not opaque.heights.any() and "no transparent" in opaque.note
+    opaque = _evaluate(Node("o", TYPE.type_id, params={**base, "points": 5}), "index_path")
     assert not opaque.heights.any() and "no transparent" in opaque.note
     for stack, match in (
         ([film, dict(SILICON, refractive_index=3.5)], "substrate"),
@@ -597,12 +615,18 @@ def _bonded_block(**params: Any) -> Node:
     return Node("b", BONDED_TYPE.type_id, params={"points": 21, **params})
 
 
-def _evaluate_bonded(node: Node, socket: str, shared: dict[str, Any] | None = None) -> Any:
+def _evaluate_bonded(
+    node: Node,
+    socket: str,
+    shared: dict[str, Any] | None = None,
+    inputs: dict[str, Any] | None = None,
+) -> Any:
     from rtt_fusion.graph.hpfem_thermoelastic import bonded_part
 
     g = Graph()
     g.add(node)
-    return bonded_part(Context(g, shared={} if shared is None else shared), node, socket, {})
+    ctx = Context(g, shared={} if shared is None else shared)
+    return bonded_part(ctx, node, socket, inputs or {})
 
 
 def test_block_bonded_part_heated() -> None:
@@ -663,3 +687,57 @@ def test_block_bonded_part_errors() -> None:
     ):
         with pytest.raises(ExecutionError, match=match):
             _evaluate_bonded(_bonded_block(**params), "height")
+
+
+def test_bp4_the_shrinkage_input_of_the_bonded_part() -> None:
+    """BP4: a map of the adhesive's shrinkage (e.g. `material.curing`'s output)."""
+    base = {"spot_power": 0.0, "points": 21}
+    shared: dict[str, Any] = {}
+    s = 0.01
+    by_param = _evaluate_bonded(
+        _bonded_block(**base, adhesive=dict(EPOXY_LAYER, shrinkage=s)), "motion", shared
+    )
+    assert by_param["stroke_nm"] < 0  # the adhesive shrinks, the part sinks
+    ext = (-1.0, 1.0, -1.0, 1.0)
+    flat = Image(np.full((40, 40), s), ext, unit="1")
+
+    def stroke(image: Image) -> float:
+        node = _bonded_block(**base)
+        motion = _evaluate_bonded(node, "motion", shared, {"shrinkage": [image]})
+        return float(motion["stroke_nm"])
+
+    assert stroke(flat) == pytest.approx(by_param["stroke_nm"], rel=1e-9)
+    c = (np.arange(40) + 0.5) * 2.0 / 40 - 1.0
+    uu, vv = np.meshgrid(c, c)
+    disc = np.where(np.hypot(uu, vv) < 0.25, s, 0.0)  # half the part's radius (0.5 mm)
+    inner, outer = stroke(Image(disc, ext)), stroke(Image(s - disc, ext))
+    assert inner + outer == pytest.approx(by_param["stroke_nm"], rel=1e-9)
+    assert inner < 0 and outer < 0 and abs(outer) > abs(inner)  # the larger area moves more
+    for image, match in (
+        (Image(np.full((40, 40), s), ext, unit="DN"), "holds DN"),
+        ("not an image", "image of the adhesive"),
+    ):
+        with pytest.raises(ExecutionError, match=match):
+            _evaluate_bonded(_bonded_block(**base), "height", shared, {"shrinkage": [image]})
+    with pytest.raises(ExecutionError, match="give it a thickness"):
+        _evaluate_bonded(
+            _bonded_block(**base, adhesive=dict(EPOXY_LAYER, thickness=0.0)),
+            "height",
+            shared,
+            {"shrinkage": [flat]},
+        )
+    with pytest.raises(ExecutionError, match="static"):
+        _evaluate_bonded(
+            _bonded_block(**base, frequency=10.0), "height", shared, {"shrinkage": [flat]}
+        )
+
+
+def test_the_shrinkage_input_refuses_a_camera_signal() -> None:
+    film = {"name": "resin", "thickness": 0.01, "conductivity": 0.2, "expansion": 60e-6}
+    film |= {"youngs_modulus": 3e9, "poisson_ratio": 0.35}
+    node = Node(
+        "u", TYPE.type_id, params={"spot_power": 0.0, "points": 21, "stack": [film, SILICON]}
+    )
+    signal = Image(np.full((20, 20), 0.01), (-0.2, 0.2, -0.2, 0.2), unit="e⁻")
+    with pytest.raises(ExecutionError, match="not a dimensionless shrinkage"):
+        _evaluate(node, "height", {"shrinkage": [signal]})

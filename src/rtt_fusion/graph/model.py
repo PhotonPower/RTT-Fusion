@@ -29,6 +29,7 @@ DATA_TYPES = frozenset(
         "shape",
         "height_map",
         "temperature_map",  # rtt_fusion.graph.thermoreflectance.TemperatureMap (#177)
+        "height_maps",  # a list of HeightMap, the interfaces of a layered sample top-down (#175)
         "response_map",
         "scattering_stats",
         "result",

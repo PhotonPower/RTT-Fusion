@@ -4,12 +4,56 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ## [Unreleased]
 
+### Neu
+
+- **`hpfem.bonded_part` mit Schrumpfkarte:** Der neue Eingang `shrinkage` nimmt ein Bild des
+  Schrumpfs s der Klebschicht auf (etwa den Ausgang von `material.curing`) und ersetzt ihren
+  Parameter durch das Profil um die Achse des Bauteils (BP4: gleichförmige Karte = Parameter auf
+  1e-9; Überlagerung von Scheibe und Rest auf 1e-9).
+- **Probe als Schichtsystem** (#175, Stufe L2): Eine durchsichtige Schicht auf einem Substrat ist
+  im Messarm ein Raytatouille-Element `lens` mit den Grenzflächen als Flächen (von oben nach
+  unten) und Schicht und Substrat als Materialien – importiert ein Block `rtt.section`. Die zwei
+  Reflexe sind explizite Pfade des Systems und interferieren miteinander und mit dem
+  Referenzarm: Oberseite `{S1 reflect}`, Umlauf durch die Schicht
+  `{S1 refract, S2 reflect, S1 refract}`; mit der Fresnel-Wechselwirkung gewichtet Raytatouille
+  sie mit den Reflexions- und Transmissionsgraden der Brechzahlen (Metall als `CONST:n,k`).
+  Mehrfachreflexe nur als weitere Pfade, sonst vernachlässigt; keine Airy-Summe. Neue Eingänge an
+  `rtt.section`: `interfaces` (neuer Datentyp `height_maps`, eine Liste von Höhenkarten von oben
+  nach unten; Karte k liegt wie die Höhenkarte von #173 auf Fläche k, Sag −h) und `index_path`
+  (`height_map`, mm: der Weg durch die Brechzahländerung der Schichten, einfacher Durchgang),
+  dazu die Parameter `height_offset`, `height_outside` und `layer_bottom` (die Fläche unter den
+  Schichten, Vorgabe die zweite). Der Weg kommt je Durchgang durch die Schichten einmal auf den
+  OPL eines Strahls, gezählt an der unteren Fläche (Ankunft von oben, Abgang nach oben): ein
+  Reflex dort bekommt 2 Δ_n, der Reflex an der Oberseite nichts. Gilt für ganze Pfade,
+  knotenweise, Felder (H) und Spektren (S), auch auf Pfaden mit ersetztem Block, nur im System
+  der eigenen Quelle (#176); die Karten gehen über die Abhängigkeiten in den Cache-Schlüssel ein.
+  Die Dickenänderung trägt die Geometrie (die verschobenen Grenzflächen), die Brechzahländerung
+  der neue Eingang – so zählt nichts doppelt. Tests L2a–L2e: gleichmäßige Karten wie verschobene
+  Flächen, je Fläche (≤ 5,1e-10); Weißlicht-Korrelogramme einer 4-µm-BK7-Schicht im Abstand n_g d
+  (Gruppenindex aus der Sellmeier-Formel, 2,0 nm Abweichung, davon 1,7 nm durch Raytatouilles
+  Umrechnung der Katalogbrechzahl auf Vakuum; n d läge 95 nm daneben); gleichmäßiges Δ_n
+  verschiebt den unteren Reflex um 2 k Δ_n (wie der Referenzarm um 2 Δ_n kürzer, ≤ 7,3e-10,
+  ganze Pfade, knotenweise, H, durchsichtiges Substrat) und lässt den oberen bitgleich; frei
+  dehnbare Platte: OPL-Differenz der Reflexe ändert sich um 2 d (n α + dn/dT) ΔT (Herleitung in
+  `docs/testfaelle.md`, 6e-15 mm); ohne Verbindung bitgleich; eine zweite Quelle unberührt.
+- `hpfem.thermoelastic`: neuer Ausgang `index_path`, der Brechzahlanteil von `optical_path`,
+  ∫ (dn/dT) ΔT dz (mm), für den Eingang `index_path` der Schichtprobe.
+
+### Geändert
+
+- `hpfem.thermoelastic`: der Ausgang `interfaces` hat jetzt den Datentyp `height_maps` (statt
+  `result`), damit er direkt an den Eingang `interfaces` der Schichtprobe passt.
+
 ### Behoben
 
 - `section_to_group` an einem Abschnitt einer weiteren Lichtquelle (#176): Die inneren Blöcke
   gehören jetzt zum System des Abschnitts (`rtt_source`), der Rest seines Baums geht an dessen
   Quelle – vorher landete beides beim ersten System. Auch am ersten System neben einer weiteren
   Quelle wird die richtige Quelle gewählt.
+- Der Eingang `shrinkage` von `hpfem.thermoelastic` und `hpfem.bonded_part` lehnt Bilder mit
+  einer Einheit ab (Elektronen, Digitalwerte einer Kamera); erlaubt sind Bilder ohne Einheit oder
+  mit "1".
+
 
 ## [0.11.0] - 2026-12-01
 

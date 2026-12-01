@@ -24,7 +24,16 @@ from rtt_fusion.graph import (
     node_type_from_describe,
     validate,
 )
-from rtt_fusion.graph.model import Direction, Link, data_in, data_out, light_in, light_out
+from rtt_fusion.graph.model import (
+    Category,
+    Direction,
+    Link,
+    NodeType,
+    data_in,
+    data_out,
+    light_in,
+    light_out,
+)
 
 LINNIK = Path(__file__).parent / "data" / "linnik_structure.rtt.json"
 
@@ -306,9 +315,7 @@ def test_round_trip_and_version() -> None:
 # ---------------------------------------------------------------------------- CAD #216
 
 
-def _scan_type(input_name: str):
-    from rtt_fusion.graph.model import Category, NodeType
-
+def _scan_type(input_name: str) -> NodeType:
     return NodeType(
         "confocal.scan",
         Category.DATA,

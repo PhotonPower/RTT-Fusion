@@ -76,8 +76,9 @@ pip install "pybind11<3" && pip install --no-build-isolation "specklebem @ git+h
   ports, scatter, port_frames; category source, domain, splitter, detector, conversion, data,
   analysis, group or meta). Missing params take the `ParamSpec.default`.
 - Light sockets accept a subset of R H G S T P; data sockets one type of `DATA_TYPES` (N, Q,
-  field_map, occupancy, voxel_materials, shape, height_map, response_map, scattering_stats,
-  result, drive, bsdf, nk, topography, particles). Every source/domain/splitter/detector block also has the data input `pose`.
+  field_map, occupancy, voxel_materials, shape, height_map, temperature_map, height_maps (a list
+  of height maps, top down), response_map, scattering_stats, result, drive, bsdf, nk, topography,
+  particles). Every source/domain/splitter/detector block also has the data input `pose`.
 - An evaluator `f(ctx, node, socket, inputs) -> value` computes one output; light values are
   lists of bundles. Attributes on it: `representations` (native, default R), `produces(node)`,
   `key_extra`, `uncached`. The node it gets has world coordinates (pose applied, section 1.7).
@@ -838,7 +839,7 @@ domain: Group (R28): a sub-model with variants; in the socket form it keeps the 
 ### hpfem.bonded_part
 data: Bonded part on an adhesive layer: stroke and deformation of its top under heating, adhesive shrinkage or a uniform temperature change (hp-FEM, axisymmetric).
 - needs: hpfem ≥ 0.7 (boundary heat flux, axisymmetric heat conduction; ≥ 0.8 for modulated heating); evaluator in `rtt_fusion.graph.hpfem_thermoelastic`, adapter `adapters.hpfem_thermoelastic` (`radii`: a cylindrical part on an adhesive layer on the substrate, axisymmetric; loads heating, shrinkage, uniform temperature change; `motion` the stroke and residual of the part's top); native: – (data block, no light)
-- sockets: `heating` in data:result; `height` out data:height_map; `residual` out data:height_map; `motion` out data:result; `temperature` out data:result; `temperature_map` out data:temperature_map; `profile` out data:result; `height_phase` out data:result; `report` out data:result
+- sockets: `heating` in data:result; `shrinkage` in data:result; `height` out data:height_map; `residual` out data:height_map; `motion` out data:result; `temperature` out data:result; `temperature_map` out data:temperature_map; `profile` out data:result; `height_phase` out data:result; `report` out data:result
 - param `part` data = {…} (see `registry.get(...).params`) – the cylindrical part on top: radius (mm), height (mm), conductivity (W/(m K)), expansion (1/K), youngs_modulus (Pa), poisson_ratio, heat_capacity (ρc, J/(m³ K); for modulated heating), shrinkage (linear free shrinkage s; > 0 shrinks; steady only; default 0)
 - param `adhesive` data = {…} (see `registry.get(...).params`) – the adhesive layer under the part: thickness (mm; 0: the part sits on the substrate), radius (mm; 0: the part's), conductivity (W/(m K)), expansion (1/K), youngs_modulus (Pa), poisson_ratio, heat_capacity (ρc, J/(m³ K); for modulated heating), shrinkage (linear free shrinkage s; > 0 shrinks; steady only; default 0)
 - param `substrate` data = {…} (see `registry.get(...).params`) – the substrate, a half space to the depth of the domain: conductivity (W/(m K)), expansion (1/K), youngs_modulus (Pa), poisson_ratio, heat_capacity (ρc, J/(m³ K); for modulated heating), shrinkage (linear free shrinkage s; > 0 shrinks; steady only; default 0)
@@ -874,8 +875,8 @@ splitter: Periodic sample computed by hp-FEM (finite elements): diffraction orde
 
 ### hpfem.thermoelastic
 data: Thermoelastic deformation of a laser-heated sample (hp-FEM, axisymmetric, steady or modulated; layers may shrink).
-- needs: hpfem ≥ 0.7 (boundary heat flux, axisymmetric heat conduction; ≥ 0.8 for modulated heating); evaluator in `rtt_fusion.graph.hpfem_thermoelastic`, adapter `adapters.hpfem_thermoelastic` (steady or modulated, axisymmetric; input `heating` an irradiance Image or a Gaussian spot; input `shrinkage` an Image of the top layer's s; `interfaces` a list of HeightMap, `optical_path` Δ(OPL) of the transparent layers); native: – (data block, no light)
-- sockets: `heating` in data:result; `shrinkage` in data:result; `height` out data:height_map; `temperature` out data:result; `temperature_map` out data:temperature_map; `profile` out data:result; `height_phase` out data:result; `temperature_phase` out data:result; `interfaces` out data:result; `interfaces_phase` out data:result; `optical_path` out data:height_map; `optical_path_phase` out data:result; `report` out data:result
+- needs: hpfem ≥ 0.7 (boundary heat flux, axisymmetric heat conduction; ≥ 0.8 for modulated heating); evaluator in `rtt_fusion.graph.hpfem_thermoelastic`, adapter `adapters.hpfem_thermoelastic` (steady or modulated, axisymmetric; input `heating` an irradiance Image or a Gaussian spot; input `shrinkage` an Image of the top layer's s; `interfaces` a list of HeightMap, `optical_path` Δ(OPL) of the transparent layers, `index_path` its part by the index alone – both for a layered sample's `rtt.section`); native: – (data block, no light)
+- sockets: `heating` in data:result; `shrinkage` in data:result; `height` out data:height_map; `temperature` out data:result; `temperature_map` out data:temperature_map; `profile` out data:result; `height_phase` out data:result; `temperature_phase` out data:result; `interfaces` out data:height_maps; `interfaces_phase` out data:result; `optical_path` out data:height_map; `optical_path_phase` out data:result; `index_path` out data:height_map; `report` out data:result
 - param `stack` data = […] (see `registry.get(...).params`) – layers from the top down: name, thickness (mm; 0 for the substrate, the last one), conductivity (W/(m K)), expansion (1/K), youngs_modulus (Pa), poisson_ratio, heat_capacity (ρc, J/(m³ K); for modulated heating), shrinkage (linear free shrinkage s, eigenstrain −s I; > 0 shrinks; steady only; default 0), refractive_index (n of a transparent layer; the leading layers, not the substrate) and thermo_optic (dn/dT, 1/K)
 - param `absorptance` number = 0.65 range 0…1 – share of the heating irradiance the surface absorbs (1 − R)
 - param `spot_power` number = 0.01 [W] range 0… – power of a Gaussian heating spot (without a heating input)
@@ -1116,14 +1117,17 @@ domain: Raytatouille stop (a new element).
 - param `rtt_new` data = {…} (see `registry.get(...).params`) – the Raytatouille element (pose, surfaces, glass)
 
 ### rtt.section
-domain: Sequential surfaces of a Raytatouille system (e.g. an objective).
+domain: Sequential surfaces of a Raytatouille system (e.g. an objective, or a layered sample: interfaces and index path of transparent layers).
 - needs: raytatouille; evaluators in `rtt_fusion.graph.backend_rtt.EVALUATORS`, not in `workflow.registry()` (section 2.9); native: R
-- sockets: `front_in` in light:GHPRST@front; `back_out` out light:GHPRST@back; `back_in` in light:GHPRST@back; `front_out` out light:GHPRST@front; `drive` in data:drive; + dynamic (per node, from the import or `unroll`)
+- sockets: `front_in` in light:GHPRST@front; `back_out` out light:GHPRST@back; `back_in` in light:GHPRST@back; `front_out` out light:GHPRST@front; `drive` in data:drive; `interfaces` in data:height_maps; `index_path` in data:height_map; + dynamic (per node, from the import or `unroll`)
 - ports: front(front_in→front_out); back(back_in→back_out)
 - through: back_out ← front_in; front_out ← back_in
 - param `location` text = "" – node of the Raytatouille model tree
 - param `offset` point = [0.0, 0.0, 0.0] [mm] – shift of the elements of the block (Raytatouille backend)
 - param `drive` number = 0.0 [mm] – shift along the surface normal (set by a phase shifter's drive)
+- param `height_offset` point = [0.0, 0.0] [mm] – where the centres of the maps at the inputs interfaces and index_path lie on the surfaces (local x, y)
+- param `height_outside` choice = "zero" of zero|edge – the height beyond the map: 0 or the value at its edge
+- param `layer_bottom` text = "" – layered sample: the surface below the transparent layers, where a pass through them ends or starts (index_path); empty: the second surface
 
 ### rtt.source
 source: Field points, wavelengths, polarisation of a system (coherence groups); each group with the power factor w_λ·w_field of the system's weights.

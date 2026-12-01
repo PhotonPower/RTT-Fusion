@@ -60,12 +60,12 @@ import json
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
 
-from rtt_fusion.graph import ray_paths, surface_height, thermoreflectance
+from rtt_fusion.graph import layered_sample, ray_paths, surface_height, thermoreflectance
 from rtt_fusion.graph.execute import Context, Evaluator, ExecutionError
 from rtt_fusion.graph.field import (
     FieldBundle,
@@ -371,51 +371,148 @@ def _system_json(ctx: Context) -> dict[str, Any]:
     return d
 
 
+def _surface_maps(ctx: Context, n: Node) -> list[tuple[str, Any, str]]:
+    """(surface id, height map, input) of a block's linked height inputs: `height` (#173) on its
+    one surface, `interfaces` (#175 L2) – a list of maps from the top down – on its surfaces in
+    their order."""
+    out: list[tuple[str, Any, str]] = []
+    surfaces = [str(s) for s in n.params.get("surfaces", [])]
+    for name in ("height", "interfaces"):
+        links = ctx.graph.links_to(n.id, name)
+        if not links:
+            continue
+        if ctx.evaluate is None:
+            raise ExecutionError("exec.input", f"{name}: a height map needs the executor", n.id)
+        value = ctx.evaluate(*links[0].source)
+        if name == "height":
+            value = value[0] if isinstance(value, list) and value else value
+            maps = [value]
+            if len(surfaces) != 1:
+                raise ExecutionError(
+                    "exec.param",
+                    "height: the block needs exactly one surface for a height map",
+                    n.id,
+                )
+        else:
+            maps = list(value) if isinstance(value, list | tuple) else [value]
+            if len(maps) == 1 and isinstance(maps[0], list | tuple):
+                maps = list(maps[0])  # a list handed on in a list
+            if len(maps) > len(surfaces):
+                raise ExecutionError(
+                    "exec.param",
+                    f"interfaces: {len(maps)} maps for the {len(surfaces)} surfaces of the block "
+                    "(one map per surface, from the top down)",
+                    n.id,
+                )
+        for k, m in enumerate(maps):
+            if not hasattr(m, "heights") or not hasattr(m, "extent"):
+                what = "a height map" if name == "height" else "a list of height maps"
+                raise ExecutionError("exec.input", f"{name}: connect {what}", n.id)
+            out.append((surfaces[k], m, name))
+    return out
+
+
 def _heights(ctx: Context) -> list[tuple[str, dict[str, Any], str]]:
     """(surface id, grid_sag term, fingerprint) of every Raytatouille block whose input `height`
-    is linked (#173): the map, evaluated through the executor, laid onto the block's surface
-    (`surface_height`). The terms are kept per map and placement."""
+    (#173) or `interfaces` (#175 L2) is linked: the maps, evaluated through the executor, laid
+    onto the block's surfaces (`surface_height`). The terms are kept per map and placement."""
     out: list[tuple[str, dict[str, Any], str]] = []
     base: dict[str, Any] | None = None
     for n in ctx.graph.nodes.values():
         if not n.type_id.startswith("rtt.") or n.muted or "@" in n.id or not _mine(ctx, n):
             continue  # only the blocks of the system being computed (#176)
-        links = ctx.graph.links_to(n.id, "height")
+        offset = tuple(float(v) for v in (n.params.get("height_offset") or [0.0, 0.0])[:2])
+        outside = str(n.params.get("height_outside", "zero") or "zero")
+        for surface_id, value, name in _surface_maps(ctx, n):
+            heights = np.asarray(value.heights, dtype=float)
+            fp = surface_height.fingerprint(heights, value.extent, offset, outside)
+            cache = ctx.shared.setdefault(_skey(ctx, "height_terms"), {})
+            key = (surface_id, fp)
+            if key not in cache:
+                base = base if base is not None else _base_json(ctx)
+                surface = surface_height.find_surface(base, surface_id)
+                if surface is None:
+                    raise ExecutionError("exec.param", f"{name}: no surface {surface_id!r}", n.id)
+                try:
+                    cache[key] = surface_height.grid_term(
+                        heights,
+                        tuple(value.extent),
+                        surface_height.aperture_half_widths(surface),
+                        (offset[0], offset[1]),
+                        outside,
+                    )
+                except surface_height.HeightError as e:
+                    raise ExecutionError("exec.param", f"{name}: {e}", n.id) from e
+            out.append((surface_id, cache[key], fp))
+    return out
+
+
+@dataclass(frozen=True)
+class Effects:
+    """What the surface inputs of the present system do to the light beyond the geometry: the
+    thermoreflectance (#177; by surface id) and the index paths of layered samples (#175 L2; by
+    the id of the surface below the layers)."""
+
+    reflectance: dict[str, thermoreflectance.Thermoreflectance]
+    index_paths: dict[str, layered_sample.IndexPath]
+
+    def gain(self, rec: Any, rows: Any, layouts: list[Any], upto: int) -> Any:
+        """Amplitude factor of the recorded rays `rows` for the events before slot `upto`."""
+        return thermoreflectance.amplitude_factor(self.reflectance, rec, rows, layouts, upto)
+
+    def opl(self, rec: Any, rows: Any, layouts: list[Any], upto: int) -> Any:
+        """OPL (mm) the index paths add to the recorded rays `rows` before slot `upto`."""
+        return layered_sample.extra_opl(self.index_paths, rec, rows, layouts, upto)
+
+
+NO_EFFECTS = Effects({}, {})
+
+
+def _effects(ctx: Context) -> Effects:
+    """The thermoreflectance and the index paths of the present system."""
+    return Effects(_reflectances(ctx), _index_paths(ctx))
+
+
+def _index_paths(ctx: Context) -> dict[str, layered_sample.IndexPath]:
+    """The index path of every Raytatouille block of the present system whose input
+    `index_path` is linked (#175 L2), by the id of the surface below the layers (`layer_bottom`,
+    default the block's second surface): the map, evaluated through the executor, placed like the
+    interfaces (`height_offset`, `height_outside`). It changes no geometry, so the compiled
+    systems stay; the executor's key holds the map (`validate.node_through`)."""
+    out: dict[str, layered_sample.IndexPath] = {}
+    for n in ctx.graph.nodes.values():
+        if not n.type_id.startswith("rtt.") or n.muted or "@" in n.id or not _mine(ctx, n):
+            continue
+        links = ctx.graph.links_to(n.id, "index_path")
         if not links:
             continue
         if ctx.evaluate is None:
-            raise ExecutionError("exec.input", "height: a height map needs the executor", n.id)
+            raise ExecutionError(
+                "exec.input", "index_path: an index path map needs the executor", n.id
+            )
         value = ctx.evaluate(*links[0].source)
         value = value[0] if isinstance(value, list) and value else value
         if not hasattr(value, "heights") or not hasattr(value, "extent"):
-            raise ExecutionError("exec.input", "height: connect a height map", n.id)
+            raise ExecutionError("exec.input", "index_path: connect a height map (mm)", n.id)
         surfaces = [str(s) for s in n.params.get("surfaces", [])]
-        if len(surfaces) != 1:
+        bottom = str(n.params.get("layer_bottom", "") or "") or (
+            surfaces[1] if len(surfaces) > 1 else ""
+        )
+        if len(surfaces) < 2 or bottom not in surfaces[1:]:
             raise ExecutionError(
-                "exec.param", "height: the block needs exactly one surface for a height map", n.id
+                "exec.param",
+                "index_path: the block needs a surface below the layers (layer_bottom: one of "
+                f"{surfaces[1:] or 'its surfaces after the first'})",
+                n.id,
             )
         offset = tuple(float(v) for v in (n.params.get("height_offset") or [0.0, 0.0])[:2])
         outside = str(n.params.get("height_outside", "zero") or "zero")
-        heights = np.asarray(value.heights, dtype=float)
-        fp = surface_height.fingerprint(heights, value.extent, offset, outside)
-        cache = ctx.shared.setdefault(_skey(ctx, "height_terms"), {})
-        key = (surfaces[0], fp)
-        if key not in cache:
-            base = base if base is not None else _base_json(ctx)
-            surface = surface_height.find_surface(base, surfaces[0])
-            if surface is None:
-                raise ExecutionError("exec.param", f"height: no surface {surfaces[0]!r}", n.id)
-            try:
-                cache[key] = surface_height.grid_term(
-                    heights,
-                    tuple(value.extent),
-                    surface_height.aperture_half_widths(surface),
-                    (offset[0], offset[1]),
-                    outside,
-                )
-            except surface_height.HeightError as e:
-                raise ExecutionError("exec.param", f"height: {e}", n.id) from e
-        out.append((surfaces[0], cache[key], fp))
+        try:
+            out[bottom] = layered_sample.placed(
+                value, surfaces[0], bottom, (offset[0], offset[1]), outside
+            )
+        except surface_height.HeightError as e:
+            raise ExecutionError("exec.param", f"index_path: {e}", n.id) from e
     return out
 
 
@@ -945,7 +1042,7 @@ def _path_light(
     apod = np.exp(-np.sum(pupil * pupil, axis=1) / waist**2) if waist > 0 else np.ones(len(pupil))
     apod = _weighted(apod, group_weight)
     polarised = not fields_wanted and _polarised(ctx)
-    reflectance = _reflectances(ctx)
+    effects = _effects(ctx)
     _, rec = rt.trace.trace(
         compiled,
         rays,
@@ -957,7 +1054,7 @@ def _path_light(
     if polarised:
         return (
             _polarised_rays(
-                ctx, node, compiled, layouts, rec, pupil, apod, path, field, wl, reflectance
+                ctx, node, compiled, layouts, rec, pupil, apod, path, field, wl, effects
             ),
             [],
         )
@@ -973,7 +1070,7 @@ def _path_light(
                 wl,
                 apod,
                 _coherence_source(ctx),
-                reflectance,
+                effects,
             )
         except FieldError as e:
             raise ExecutionError("exec.field", f"path {path}: {e}", node.id) from e
@@ -985,14 +1082,18 @@ def _path_light(
         _dark(ctx, node, path, field, wl)
     rows = np.arange(len(idx))
     weight = np.asarray(rec.weight)[rows, last]
-    # thermoreflectance (#177): √(1 + C_TR ΔT) per reflection at a heated surface
-    gain = thermoreflectance.amplitude_factor(reflectance, rec, rows, layouts, rec.slots - 1)
+    # thermoreflectance (#177): √(1 + C_TR ΔT) per reflection at a heated surface; the index path
+    # of a layered sample (#175 L2) per pass through its layers
+    gain = effects.gain(rec, rows, layouts, rec.slots - 1)
+    extra = effects.opl(rec, rows, layouts, rec.slots - 1)
     bundle = RayBundle(
         key=CoherenceKey(_coherence_source(ctx), field, wl, 0),
         wavelength_um=float(compiled.wavelengths_um[wl]),
         position=np.asarray(rec.position)[rows, last],
         direction=np.asarray(rec.direction)[rows, last],
-        opl=np.asarray(rec.opl)[rows, last] + _start_opl(rec, rows, _object_index(compiled, wl)),
+        opl=np.asarray(rec.opl)[rows, last]
+        + _start_opl(rec, rows, _object_index(compiled, wl))
+        + extra,
         amplitude=(np.sqrt(np.clip(weight, 0.0, None)) * apod[idx] * gain).astype(complex),
         source_xy=pupil[idx],
         alive=reached,
@@ -1012,7 +1113,7 @@ def _polarised_rays(
     path: str,
     field: int,
     wl: int,
-    reflectance: dict[str, thermoreflectance.Thermoreflectance] | None = None,
+    effects: Effects | None = None,
 ) -> list[RayBundle]:
     """The rays of a pure path at the detector as two input polarisations (keys 0 and 1, the
     frame of `_input_polarisations`), each with half the power and its polarisation ray-tracing
@@ -1033,14 +1134,17 @@ def _polarised_rays(
     norm = 0.5 * np.sum(np.abs(p_t) ** 2, axis=(1, 2))
     weight = np.asarray(rec.weight)[rows, last]
     s = np.where(norm > 0, weight / np.where(norm > 0, norm, 1.0), 0.0)
-    gain = thermoreflectance.amplitude_factor(reflectance or {}, rec, rows, layouts, last)
+    effects = effects or NO_EFFECTS
+    gain = effects.gain(rec, rows, layouts, last)
     x, y = _input_polarisations(direction[rows, 0].mean(axis=0))
     base = RayBundle(
         key=CoherenceKey(_coherence_source(ctx), field, wl, 0),
         wavelength_um=float(compiled.wavelengths_um[wl]),
         position=np.asarray(rec.position)[rows, last],
         direction=k_last,
-        opl=np.asarray(rec.opl)[rows, last] + _start_opl(rec, rows, _object_index(compiled, wl)),
+        opl=np.asarray(rec.opl)[rows, last]
+        + _start_opl(rec, rows, _object_index(compiled, wl))
+        + effects.opl(rec, rows, layouts, last),
         amplitude=(
             np.sqrt(np.clip(s / 2.0, 0.0, None)) * np.asarray(apod)[idx[rows]] * gain
         ).astype(complex),
@@ -1320,8 +1424,8 @@ def _split_path(
     norm = 0.5 * np.sum(np.abs(p_t) ** 2, axis=(1, 2))
     weight = np.asarray(rec_a.weight)[rows, last]
     s_a = np.where(norm > 0, weight / np.where(norm > 0, norm, 1.0), 0.0)
-    reflectance = _reflectances(ctx)
-    s_a = s_a * thermoreflectance.amplitude_factor(reflectance, rec_a, rows, layouts, last) ** 2
+    effects = _effects(ctx)
+    s_a = s_a * effects.gain(rec_a, rows, layouts, last) ** 2
     x, y = _input_polarisations(direction_a[rows, 0].mean(axis=0))
     frame = _carried_frame(np.stack([x, y]), direction_a, rows, pupil, idx, last, rec_a, layouts)
     base = RayBundle(
@@ -1330,7 +1434,8 @@ def _split_path(
         position=np.asarray(rec_a.position)[rows, last],
         direction=k_a,
         opl=np.asarray(rec_a.opl)[rows, last]
-        + _start_opl(rec_a, rows, _object_index(compiled, wl)),
+        + _start_opl(rec_a, rows, _object_index(compiled, wl))
+        + effects.opl(rec_a, rows, layouts, last),
         # the field is amplitude·prt·jones; the splitter's factors are in prt (power-normalised
         # P), the polarisation-independent ones (s) in the amplitude; the block that follows
         # splits the field again into scalar and prt
@@ -1360,7 +1465,7 @@ def _split_path(
             key=CoherenceKey(_coherence_source(ctx), field, wl, p), jones=jones.astype(complex)
         )
         for b in evaluator(ctx, placed, out_name, {in_name: [incident]}):
-            out += _trace_on(ctx, compiled, layouts, path, b, wl, field, fields_wanted, reflectance)
+            out += _trace_on(ctx, compiled, layouts, path, b, wl, field, fields_wanted, effects)
     return out
 
 
@@ -1373,12 +1478,10 @@ def _trace_on(
     wl: int,
     field: int,
     fields_wanted: bool,
-    reflectance: dict[str, thermoreflectance.Thermoreflectance] | None = None,
+    effects: Effects | None = None,
 ) -> list[Any]:
     """Part B: trace a bundle that a block sent on, and combine OPL, field and polarisation."""
-    return _trace_run(
-        compiled, layouts, f"{path}#B", b, wl, field, fields_wanted, reflectance=reflectance
-    )
+    return _trace_run(compiled, layouts, f"{path}#B", b, wl, field, fields_wanted, effects=effects)
 
 
 def _trace_run(
@@ -1392,7 +1495,7 @@ def _trace_run(
     first: bool = False,
     keep_all: bool = False,
     owner: str | None = None,
-    reflectance: dict[str, thermoreflectance.Thermoreflectance] | None = None,
+    effects: Effects | None = None,
 ) -> list[Any]:
     """Traces a bundle along the events of the path `run` of `compiled`, starting where the rays
     are, and combines OPL, field and polarisation (the field a·prt·jones goes on as a scalar
@@ -1402,7 +1505,8 @@ def _trace_run(
     ray of `b`, the ones lost on the way marked dead – the image triangulates over the source grid
     and must not bridge the gaps (as along a whole path). `owner`: the block the trace is for –
     while ray paths are recorded for drawing (`ray_paths`), the trace is noted with it.
-    `reflectance`: the thermoreflecting surfaces (#177), √(1 + C_TR ΔT) per reflection at them."""
+    `effects`: the thermoreflecting surfaces (#177), √(1 + C_TR ΔT) per reflection at them, and
+    the index paths of layered samples (#175 L2), added to the OPL per pass through the layers."""
     import raytatouille as rt
 
     alive = np.flatnonzero(np.asarray(b.alive) & (np.abs(np.asarray(b.amplitude)) > 0))
@@ -1478,10 +1582,11 @@ def _trace_run(
         if b.jones is not None
         else np.array([1.0, 0.0, 0.0], dtype=complex)
     )
+    effects = effects or NO_EFFECTS
     scale = (
         np.asarray(b.amplitude)[src]
         * np.sqrt(np.clip(s_b, 0.0, None))
-        * thermoreflectance.amplitude_factor(reflectance or {}, rec, rows, layouts, slot)
+        * effects.gain(rec, rows, layouts, slot)
     )
     f = scale[:, None] * np.einsum("nij,j->ni", prt_total, jones)
     c = _scalar_along(f)
@@ -1489,7 +1594,9 @@ def _trace_run(
     bundle = b.evolve(
         position=np.asarray(rec.position)[rows, slot],
         direction=k_b,
-        opl=np.asarray(b.opl)[src] + np.asarray(rec.opl)[rows, slot],
+        opl=np.asarray(b.opl)[src]
+        + np.asarray(rec.opl)[rows, slot]
+        + effects.opl(rec, rows, layouts, slot),
         amplitude=c,
         source_xy=np.asarray(b.source_xy)[src],
         alive=np.abs(c) > 0,
@@ -1650,11 +1757,11 @@ def _fields(
     wl: int,
     apod: Any,
     source: str = "source",
-    reflectance: dict[str, thermoreflectance.Thermoreflectance] | None = None,
+    effects: Effects | None = None,
 ) -> list[FieldBundle]:
     """Fields right after the last surface before the detector, one per input polarisation;
-    `source`: the source of their coherence groups (`_coherence_source`); `reflectance`: the
-    thermoreflecting surfaces (#177)."""
+    `source`: the source of their coherence groups (`_coherence_source`); `effects`: the
+    thermoreflecting surfaces (#177) and the index paths of layered samples (#175 L2)."""
     idx = np.asarray(rec.ray_indices)
     reached = _passed(rec)
     if reached.sum() < 6 or rec.slots < 3:
@@ -1669,7 +1776,8 @@ def _fields(
     norm = 0.5 * np.sum(np.abs(p_t) ** 2, axis=(1, 2))
     weight = np.asarray(rec.weight)[rows, port]
     s = np.where(norm > 0, weight / np.where(norm > 0, norm, 1.0), 0.0)
-    gain = thermoreflectance.amplitude_factor(reflectance or {}, rec, rows, layouts, port)
+    effects = effects or NO_EFFECTS
+    gain = effects.gain(rec, rows, layouts, port)
     # two orthogonal input polarisations transverse to the start direction (unpolarised source)
     x, y = _input_polarisations(k_in.mean(axis=0))
     base = RayBundle(
@@ -1677,7 +1785,9 @@ def _fields(
         wavelength_um=float(compiled.wavelengths_um[wl]),
         position=np.asarray(rec.position)[rows, port],
         direction=k_out,
-        opl=np.asarray(rec.opl)[rows, port] + _start_opl(rec, rows, _object_index(compiled, wl)),
+        opl=np.asarray(rec.opl)[rows, port]
+        + _start_opl(rec, rows, _object_index(compiled, wl))
+        + effects.opl(rec, rows, layouts, port),
         amplitude=(
             np.sqrt(np.clip(s / 2.0, 0.0, None)) * np.asarray(apod)[idx[rows]] * gain
         ).astype(complex),
@@ -2107,7 +2217,7 @@ def _block_nodes(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) 
     if not _nodewise(ctx):
         return []
     compiled, layouts, _, _, _ = _runs(ctx)
-    reflectance = _reflectances(ctx)
+    effects = _effects(ctx)
     out: list[Any] = []
     for name, bundles in inputs.items():
         if name in SURFACE_INPUTS:
@@ -2135,7 +2245,7 @@ def _block_nodes(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) 
                 first=b.branch[1] < 0,
                 keep_all=True,
                 owner=node.id,
-                reflectance=reflectance,
+                effects=effects,
             ):
                 traced = traced.evolve(branch=(b.branch[0], i), path=(*b.path, node.id))
                 if fields_next:
@@ -2149,7 +2259,7 @@ def _detector_nodes(ctx: Context, node: Node, inputs: dict[str, Any]) -> Any:
     fields after the last surface and propagates them (H); spectra (S, converted on the link)
     are summed on the pixels."""
     compiled, layouts, _, _, _ = _runs(ctx)
-    reflectance = _reflectances(ctx)
+    effects = _effects(ctx)
     planned = _input_representation(ctx, node)
     fields_wanted = planned in ("H", "S")
     if not fields_wanted and any(
@@ -2188,7 +2298,7 @@ def _detector_nodes(ctx: Context, node: Node, inputs: dict[str, Any]) -> Any:
                 True,
                 first=b.branch[1] < 0,
                 keep_all=True,
-                reflectance=reflectance,
+                effects=effects,
             )
         fields_wanted = _near_focus(ctx, node, compiled, probe)
     bundles: list[RayBundle] = []
@@ -2216,7 +2326,7 @@ def _detector_nodes(ctx: Context, node: Node, inputs: dict[str, Any]) -> Any:
                 first=b.branch[1] < 0,
                 keep_all=True,
                 owner=node.id,
-                reflectance=reflectance,
+                effects=effects,
             )
             if fields_wanted:
                 fields += traced

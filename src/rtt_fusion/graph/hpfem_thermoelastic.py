@@ -40,13 +40,18 @@ Transparent layers (#175 L1; polymers, glues, lacquers): a layer of `stack` with
 `refractive_index` n (and `thermo_optic` dn/dT, 1/K) is transparent – the leading layers from the
 top; the substrate stays opaque. Out come
 
-- `interfaces`: u_z of every interface as a list of `HeightMap` (mm, towards the light positive),
-  from the top down: the top of every layer, the first the surface (= `height`), the last the
-  substrate's top,
+- `interfaces`: u_z of every interface as a list of `HeightMap` (mm, towards the light positive;
+  data type `height_maps`), from the top down: the top of every layer, the first the surface
+  (= `height`), the last the substrate's top – for the input `interfaces` of the layered sample's
+  `rtt.section` (#175 L2),
 - `optical_path`: the change of the single-pass optical path through the transparent layers,
   Δ(OPL) = ∫ [(dn/dT) ΔT + n ε_zz] dz over their thickness, as a `HeightMap` (mm; > 0: a longer
   path; ε_zz the total strain along the thickness, thermal and shrinkage) – the path inside the
   layers only: the shift of their top is `height`. Zero without a transparent layer.
+- `index_path`: the part of `optical_path` by the change of the index alone, ∫ (dn/dT) ΔT dz
+  (mm; the rest, n ∫ ε_zz dz = n Δd, is the change of the thickness, which the layered sample
+  carries in its interfaces) – for the input `index_path` of the layered sample (#175 L2).
+  With modulated heating an amplitude (its phase is that of the thermo-optic integral; no output).
 
 With modulated heating both are amplitudes; `interfaces_phase` (a list of `View`) and
 `optical_path_phase` (a `View`) give their phase lags like `height_phase`. Where a vertical line
@@ -57,7 +62,9 @@ on an adhesive layer (`adhesive`: thickness, radius – 0: the part's –, mater
 the substrate (`substrate`, a half space to the depth of the domain), axisymmetric, the same
 adapter. The part's side, the adhesive's edge and the substrate's top beside the part are
 adiabatic and free of traction; the heating (input `heating` or the Gaussian spot) enters the
-part's top. Loads: heating (steady or modulated), the adhesive's (or any material's) shrinkage and
+part's top. Loads: heating (steady or modulated), the adhesive's (or any material's) shrinkage –
+the input `shrinkage` (an image of s, no unit or "1", e.g. from `material.curing`) gives the
+adhesive's profile about the part's axis in place of its parameter – and
 a uniform `temperature_change` of the whole assembly against its stress-free state (static). The
 bottom of the computed substrate block slides (`support`; u_z = 0) or is clamped. Out come
 
@@ -113,10 +120,11 @@ TYPE = NodeType(
         data_out("profile", "result", "profile"),
         data_out("height_phase", "result", "height phase"),
         data_out("temperature_phase", "result", "temperature phase"),
-        data_out("interfaces", "result", "interfaces"),
+        data_out("interfaces", "height_maps", "interfaces"),
         data_out("interfaces_phase", "result", "interfaces phase"),
         data_out("optical_path", "height_map", "optical path"),
         data_out("optical_path_phase", "result", "optical path phase"),
+        data_out("index_path", "height_map", "index path"),
         data_out("report", "result", "report"),
     ),
     (
@@ -334,14 +342,7 @@ def _computed(ctx: Context, node: Node, heating: Any, shrinkage: Any = None) -> 
     absorptance = float(params.get("absorptance", 0.65))
     h = _hash(node, params, heating)
     if shrinkage is not None:
-        if not isinstance(shrinkage, Image):
-            raise ExecutionError(
-                "exec.input", "shrinkage: an image of the top layer's shrinkage s", node.id
-            )
-        if frequency > 0:
-            raise ExecutionError(
-                "exec.input", "shrinkage is static: give it with steady heating", node.id
-            )
+        shrinkage = _shrinkage_image(node, shrinkage, "the top layer's", frequency)
         h.update(b"shrinkage")
         h.update(np.ascontiguousarray(shrinkage.values, dtype=float).tobytes())
         h.update(json.dumps(list(shrinkage.extent)).encode())
@@ -479,6 +480,17 @@ def thermoelastic(ctx: Context, node: Node, socket: str, inputs: dict[str, Any])
         )
     if socket == "optical_path_phase":
         return phase_view(sol.optical_path_phase_deg, "optical path")
+    if socket == "index_path":
+        if sol.index_path_mm is None:
+            return HeightMap(
+                np.zeros((len(v), len(u))), extent, note="no transparent layer: index path 0"
+            )
+        return HeightMap(
+            ad.on_grid(sol.r_mm, sol.index_path_mm, u, v, centre),
+            extent,
+            note=f"single-pass path by the change of the index, centre "
+            f"{sol.index_path_mm[0] * 1e6:.3g} nm",
+        )
     if socket == "profile":
         reach = float(np.hypot(extent[1] - extent[0], extent[3] - extent[2]) / 2)
         keep = sol.r_mm <= reach
@@ -520,6 +532,9 @@ def thermoelastic(ctx: Context, node: Node, socket: str, inputs: dict[str, Any])
             "optical_path_centre_nm": (
                 float(sol.optical_path_mm[0] * 1e6) if sol.optical_path_mm is not None else None
             ),
+            "index_path_centre_nm": (
+                float(sol.index_path_mm[0] * 1e6) if sol.index_path_mm is not None else None
+            ),
         }
     raise ExecutionError("exec.socket_unknown", f"no output {socket!r}", node.id)
 
@@ -560,6 +575,7 @@ BONDED_TYPE = NodeType(
     Category.DATA,
     (
         data_in("heating", "result", "heating"),
+        data_in("shrinkage", "result", "shrinkage"),
         data_out("height", "height_map", "height"),
         data_out("residual", "height_map", "residual"),
         data_out("motion", "result", "motion"),
@@ -693,6 +709,25 @@ def _data(node: Node, name: str, default: dict[str, Any]) -> dict[str, Any]:
     return dict(raw)
 
 
+def _shrinkage_image(node: Node, shrinkage: Any, which: str, frequency: float) -> Image:
+    """The input `shrinkage` checked: an image of the dimensionless shrinkage s (no unit or
+    "1" – an image in electrons, digital numbers or another unit is refused), steady heating."""
+    if not isinstance(shrinkage, Image):
+        raise ExecutionError("exec.input", f"shrinkage: an image of {which} shrinkage s", node.id)
+    unit = getattr(shrinkage, "unit", "") or ""
+    if unit not in ("", "1"):
+        raise ExecutionError(
+            "exec.input",
+            f"shrinkage: the image holds {unit}, not a dimensionless shrinkage s",
+            node.id,
+        )
+    if frequency > 0:
+        raise ExecutionError(
+            "exec.input", "shrinkage is static: give it with steady heating", node.id
+        )
+    return shrinkage
+
+
 def _bonded(node: Node) -> tuple[list[ad.Layer], list[float]]:
     """The layers from the top down (part, adhesive unless 0 thick, substrate) and their radii
     (mm; the substrate inf)."""
@@ -722,7 +757,9 @@ def _bonded(node: Node) -> tuple[list[ad.Layer], list[float]]:
     return layers, [*radii, math.inf]
 
 
-def _bonded_computed(ctx: Context, node: Node, heating: Any) -> dict[str, Any]:
+def _bonded_computed(
+    ctx: Context, node: Node, heating: Any, shrinkage: Any = None
+) -> dict[str, Any]:
     """The solution and the output grid of the bonded part, computed once per parameters and
     inputs."""
     params = dict(node.params)
@@ -749,7 +786,19 @@ def _bonded_computed(ctx: Context, node: Node, heating: Any) -> dict[str, Any]:
     support = str(params.get("support", "sliding") or "sliding")
     if support not in ("sliding", "clamped"):
         raise ExecutionError("exec.param", f"support: {support!r}", node.id)
-    key = _hash(node, params, heating).hexdigest()
+    h = _hash(node, params, heating)
+    if shrinkage is not None:
+        shrinkage = _shrinkage_image(node, shrinkage, "the adhesive's", frequency)
+        if len(layers) < 3:
+            raise ExecutionError(
+                "exec.input",
+                "shrinkage: the profile is the adhesive's – give it a thickness",
+                node.id,
+            )
+        h.update(b"shrinkage")
+        h.update(np.ascontiguousarray(shrinkage.values, dtype=float).tobytes())
+        h.update(json.dumps(list(shrinkage.extent)).encode())
+    key = h.hexdigest()
     memo = ctx.shared.setdefault("hpfem_bonded_part", {})
     if key in memo:
         return memo[key]  # type: ignore[no-any-return]
@@ -764,6 +813,12 @@ def _bonded_computed(ctx: Context, node: Node, heating: Any) -> dict[str, Any]:
             mu = max(layer.diffusion_length_mm(frequency) for layer in layers)
             domain = min(domain, max(r99, outer) + 10 * mu)
     domain = max(domain, 1.5 * math.sqrt(2) * reach, 3 * outer, 3 * stack)
+    glue_shrinkage = None
+    if shrinkage is not None:  # about the part's axis (the centre of the output grid)
+        try:
+            glue_shrinkage = ad.ring_mean(shrinkage.values, shrinkage.extent, centre)
+        except ValueError as e:
+            raise ExecutionError("exec.input", f"shrinkage: {e}", node.id) from e
     ctx.report(0.1, f"{node.name or node.id}: hp-FEM, domain {domain:.3g} mm")
     try:
         sol = ad.solve(
@@ -779,6 +834,8 @@ def _bonded_computed(ctx: Context, node: Node, heating: Any) -> dict[str, Any]:
             radii=radii,
             temperature_change_k=change,
             sliding_bottom=support == "sliding",
+            top_shrinkage=glue_shrinkage,
+            shrinkage_layer=1,
         )
     except (ValueError, RuntimeError) as e:
         raise ExecutionError("exec.solver", f"hp-FEM: {e}", node.id) from e
@@ -792,7 +849,7 @@ def _complex(amplitude: float, phase_deg: float | None) -> complex:
 
 
 def bonded_part(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) -> Any:
-    c = _bonded_computed(ctx, node, _first(inputs.get("heating")))
+    c = _bonded_computed(ctx, node, _first(inputs.get("heating")), _first(inputs.get("shrinkage")))
     sol: ad.Solution = c["solution"]
     u, v, extent, centre = c["u"], c["v"], c["extent"], c["centre"]
     modulated = sol.frequency_hz > 0

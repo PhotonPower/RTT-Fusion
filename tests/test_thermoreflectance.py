@@ -91,7 +91,8 @@ MAP_TYPES = (
 
 def _grid() -> tuple[Any, Any]:
     c = (np.arange(N) + 0.5) * 2 * HALF / N - HALF
-    return np.meshgrid(c, c)
+    x, y = np.meshgrid(c, c)
+    return x, y
 
 
 def gaussian(x: Any, y: Any, value: float, x0: float, y0: float, width: float) -> Any:
@@ -175,7 +176,8 @@ def pixel_centres(im: Image) -> tuple[Any, Any]:
     u0, u1, v0, v1 = im.extent
     u = u0 + (np.arange(nx) + 0.5) * (u1 - u0) / nx
     v = v0 + (np.arange(ny) + 0.5) * (v1 - v0) / ny
-    return np.meshgrid(u, v)
+    uu, vv = np.meshgrid(u, v)
+    return uu, vv
 
 
 # ------------------------------------------------------------------------------------ TR1

@@ -4,6 +4,28 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ## [Unreleased]
 
+### Neu
+
+- **Zweite Lichtquelle im Workflow** (#176, Entwurf a): `add_raytatouille(model, system,
+  prefix)` importiert ein weiteres Raytatouille-System in ein Modell – etwa den Heizlaser eines
+  Dilatometers (808 nm, eigenes Objekt, eigene Wellenlängen und Felder) neben der Beleuchtung der
+  Kamera. Alle Kennungen des zweiten Systems (Blöcke, Ports, Sockets, Durchgänge, Äste, Pfade)
+  bekommen das Präfix, jeder seiner Blöcke den Parameter `rtt_source` mit der Kennung seiner
+  Quelle; die Blöcke des ersten Systems bleiben unmarkiert. Elemente, die beide Strahlengänge
+  durchlaufen (Dichroit, Objektiv), stehen in beiden Systemen als eigene Blöcke; ein Detektor
+  gehört zu einem System und bildet das Licht seiner Quelle ab – ein Detektor in der Probenebene
+  des Heizpfads liefert so das Bild für den Eingang `heating` von `hpfem.thermoelastic`. Das
+  Backend rechnet jeden Block im System seiner Quelle (eigene Systeme, Caches, Verschiebungen,
+  Posen und Antriebe: Flächen-Ids und Orte im Baum dürfen sich zwischen den Systemen wiederholen);
+  die Kohärenzgruppen einer weiteren Quelle tragen ihre Kennung, Licht zweier Quellen interferiert
+  nie. `system_from_model`/`system_from_graph` nehmen `source` (None: das erste System);
+  `rtt_source` bleibt beim Ersetzen eines Blocks erhalten (`validate.CARRIED`). Mit einer Quelle
+  rechnet alles wie bisher (Schlüssel `source`, dieselben Caches). Tests W109–W113: jeder
+  Detektor = sein System allein (bitgleich, beide Importreihenfolgen), Bewegungen bleiben in
+  ihrem System, inkohärente Summe zweier Quellen, Gauß-Heizstrahl analytisch (Leistung auf
+  1,3e−3) und als Heizbild von `hpfem.thermoelastic` wie der Gauß-Fleck aus den Parametern (auf
+  1,2 %), Gitter als Probe im zweiten System.
+
 ## [0.8.0] - 2026-12-01
 
 ### Neu

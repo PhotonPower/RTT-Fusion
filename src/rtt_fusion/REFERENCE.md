@@ -148,6 +148,9 @@ fusion paths, diagnostics, cost). `Executor.check()` plans before every run (`Ex
   w_λ·w_field of the system (`wavelengths[].weight`, `fields.points[].weight`, ≥ 0, default 1;
   absolute, not normalised – a spectrum or a weighted extended source; amplitude × √(w_λ·w_field),
   for R and H, whole paths and node-wise); a group of weight 0 is not traced (#155).
+- Several Raytatouille sources (`add_raytatouille`, #176): the groups of a further source carry
+  its id as `CoherenceKey.source` (the first system keeps "source"), so their light never
+  interferes; a detector images the light of its own source only.
 - Splitters split into channels and combine coherently per group; a detector sums amplitudes of
   all bundles of one key, then intensities.
 - Branches name the way (`Branch(name, steps)`); a step through a group names the inner branch as
@@ -511,6 +514,16 @@ Import a system (dict, JSON text, `.rtt.json` path or `rt.System`): `model_from_
 (detector switches to H near a focus), `"rtt_execution"` ("auto"|"paths"|"nodes"),
 `"field_tolerance"`. Swap a block, keeping its links: `replace_block(graph, reg, "test_mirror",
 Node("gr", "fg.grating", params=...))`.
+
+**A second source** (#176; a heating laser beside the camera's illumination): a Raytatouille
+system has one object, one wavelength list and one field list, so a light source of its own is a
+system of its own. `add_raytatouille(m, heating_system, "heat_")` imports it into the model `m`
+(in place): every id, port, branch and path name gets the prefix, every block `rtt_source =
+"heat_source"`. Elements both beams pass (dichroic, objective) are blocks in both systems. The
+backend computes each block in the system of its source; a detector belongs to one system (e.g.
+`heat_img` in the sample plane: link its `image` to `hpfem.thermoelastic.heating`).
+`system_from_model(m, "heat_source")` is the second system. A library part added to the second
+system belongs to it through its branches (or set `params["rtt_source"]`).
 
 **Write documents as models (version 2).** Import the system as a model and swap blocks there:
 `m = model_from_raytatouille(system)`, `replace_block(m, reg, "sample", Node("sample",
@@ -1211,8 +1224,9 @@ Signatures abbreviated; `reg` = `NodeTypeRegistry`; (g) = re-exported by `rtt_fu
   curves, x_label, y_label, unit)`, `Curve(name, x, y)`.
 - `backend_rtt`: `EVALUATORS` (rtt.source/section/splitter/mirror/detector, rtt.part.*),
   `detector`, `foreign_blocks`.
-- `importer` (g: `model_from_raytatouille`, `graph_from_raytatouille`, `new_system`),
-  `system_from_model(model)`, `system_from_graph(graph)`, `NEW_SYSTEM`; `parts.PARTS`,
+- `importer` (g: `model_from_raytatouille`, `graph_from_raytatouille`, `new_system`,
+  `add_raytatouille(model, system, prefix)`), `system_from_model(model, source=None)`,
+  `system_from_graph(graph, source=None)`, `node_sources(nodes, branches)`, `NEW_SYSTEM`; `parts.PARTS`,
   `parts.prepare_parts(nodes)`.
 - `pose`: `Isometry(rotation, translation)` (`from_pose`, `@`, `inverse`, `point`, `vector`),
   `rotation_xyz`, `angles_xyz`, `placement(node)`, `posed(node)`, `offset_of`, `COMPONENTS`.

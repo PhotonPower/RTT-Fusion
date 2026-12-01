@@ -609,7 +609,7 @@ Generated from the registry by `tools/gen_llm_reference.py`; do not edit by hand
 `python -m rtt_fusion.reference --blocks --live` prints it from the installed registry.
 
 <!-- BEGIN GENERATED: block catalogue (python tools/gen_llm_reference.py) -->
-47 block types. Per type: category and description; needs (optional packages); native = representations the evaluator computes in (the executor converts the rest at its ports); sockets as `name` in|out light:<accepted representations>[@side] or data:<type> (blocks of category source/domain/splitter/detector also get the data input `pose`, type drive); ports as name(in socket→out socket), the names `Model.connect` and branch steps use; through = output ← inputs it depends on; `param name type = default [unit] range of options – description`.
+48 block types. Per type: category and description; needs (optional packages); native = representations the evaluator computes in (the executor converts the rest at its ports); sockets as `name` in|out light:<accepted representations>[@side] or data:<type> (blocks of category source/domain/splitter/detector also get the data input `pose`, type drive); ports as name(in socket→out socket), the names `Model.connect` and branch steps use; through = output ← inputs it depends on; `param name type = default [unit] range of options – description`.
 
 ### analysis.camera_image
 analysis: Irradiance image of a detector with many rays.
@@ -887,6 +887,19 @@ data: Thermoelastic deformation of a laser-heated sample (hp-FEM, axisymmetric, 
 - param `cells_per_spot` integer = 12 range 2…200 – cells across the heated spot (the mesh grows outside)
 - param `points` integer = 101 range 3…2001 – grid of the outputs without a heating input (points per edge)
 - param `size` number = 0.0 [mm] range 0… – edge of the output grid without a heating input; 0: 6 × the spot radius
+
+### material.curing
+data: Curing of a light-curing polymer: dose → conversion (first order) → linear free shrinkage, pointwise from the irradiance image of the curing light (form model).
+- needs: nothing (numpy); evaluator in `rtt_fusion.graph.curing` (form model #178 S2: dose E t → conversion p = p_max (1 − exp(−(D − D₀)/D_c)) → shrinkage s = s_max p/p_max; output `shrinkage` fits the input `shrinkage` of `hpfem.thermoelastic`); native: – (data block, no light)
+- sockets: `irradiance` in data:result; `conversion` out data:result; `shrinkage` out data:result; `report` out data:result
+- param `exposure_s` number = 10.0 [s] range 0… – exposure time
+- param `characteristic_dose_mj_cm2` number = 100.0 [mJ/cm²] range 0… – characteristic dose D_c; p reaches (1 − 1/e) p_max at D₀ + D_c (placeholder: use the resin's data)
+- param `threshold_dose_mj_cm2` number = 0.0 [mJ/cm²] range 0… – threshold dose D₀; no conversion below it (e.g. inhibitor used up first)
+- param `max_conversion` number = 1.0 range 0…1 – final conversion p_max; conversion under an unlimited dose; 1: p counted from the end state
+- param `final_shrinkage` number = 0.01 – final shrinkage s_max; free shrinkage at p = p_max (dimensionless; > 0 shrinks; placeholder)
+- param `shrinkage_kind` choice = "linear" of linear|volumetric – final_shrinkage linear, or volumetric S_V (then s_max = S_V/3)
+- param `intensity_exponent` number = 1.0 range 0… – intensity exponent a; effective dose E_ref (E/E_ref)^a t; 1: reciprocal (only E t counts)
+- param `reference_irradiance_mw_cm2` number = 100.0 [mW/cm²] range 0… – reference irradiance E_ref; irradiance at which the effective dose is E t (unused for a = 1)
 
 ### meta.optimise
 meta: Optimisation of one parameter for the extremum of a measure.

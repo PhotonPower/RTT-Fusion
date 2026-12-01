@@ -4,6 +4,28 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ## [Unreleased]
 
+### Neu
+
+- **Block `material.curing`** (#178, Stufe S2): ein Härtungsmodell vom Härtungslicht zum Schrumpf
+  eines lichthärtenden Polymers (Klebstoff, Lack, Druckharz), punktweise auf dem Raster des
+  Eingangsbilds `irradiance` (Bestrahlungsstärke auf der Probe, W/mm²). Dosis D = E t in mJ/cm²
+  (`exposure_s`), Umsatz erster Ordnung p = p_max (1 − exp(−(D − D₀)/D_c)) oberhalb der
+  Schwellendosis D₀ (`characteristic_dose_mj_cm2`, `threshold_dose_mj_cm2`, `max_conversion`),
+  linearer freier Schrumpf linear im Umsatz s = s_max p/p_max (`final_shrinkage`, linear oder als
+  Volumenschrumpf S_V = 3 s_max, `shrinkage_kind`). Reziprok als Vorgabe (nur E t zählt, wie bei
+  Lewoczko-Adamczyk et al. 2017 laut #178); `intensity_exponent` a ≠ 1 mit
+  `reference_irradiance_mw_cm2` gibt die wirksame Dosis E_ref (E/E_ref)^a t. Ausgänge
+  `conversion` und `shrinkage` (Bilder mit `unit` „1“; `shrinkage` passt an den Eingang
+  `shrinkage` von `hpfem.thermoelastic`) und `report` (Bestrahlungsstärke, Dosis, Umsatz und
+  Schrumpf min/Mittel/max, Anteil unter der Schwelle, Belichtung bis 95 % von p_max am Maximum).
+  Ein Formmodell mit Annahmen, keine Stoffdaten; nicht enthalten: Abschwächung in der Tiefe,
+  Sauerstoffinhibierung, Nachhärtung, Wärme, der Übergang flüssig → fest (Verschiebungen
+  brauchbar, Spannungen überschätzt). Zeitverlauf als Sweep über `exposure_s`. Tests CU1–CU6:
+  gleiche Dosis bei 10, 100 und 1000 mW/cm² gleich (1e-12), Karte punktweise wie die geschlossene
+  Form (1e-12), Grenzen (Dosis 0 → 0, große Dosis → p_max, s_max), im Graphen hinter
+  `optics.detector`, und über den Eingang `shrinkage` von `hpfem.thermoelastic` wie der
+  gleichmäßige Parameter (7e-15; R-S1 auf 4,5e-3).
+
 ## [0.10.0] - 2026-12-01
 
 ### Neu

@@ -44,6 +44,9 @@ NEEDS: dict[str, str] = {
     "data.occupancy": "bindoptix (reads the `raytatouille-result` file)",
     "data.response_map": "bindoptix (reads the `raytatouille-result` file)",
     "display.beam": "nothing; fields on its input: fieldtracing",
+    "material.curing": "nothing (numpy); evaluator in `rtt_fusion.graph.curing` (form model "
+    "#178 S2: dose E t → conversion p = p_max (1 − exp(−(D − D₀)/D_c)) → shrinkage s = s_max "
+    "p/p_max; output `shrinkage` fits the input `shrinkage` of `hpfem.thermoelastic`)",
     "optics.ideal_imaging": "fieldtracing (point-source sampling of the image spectrum); "
     "evaluator in `rtt_fusion.graph.ideal_imaging`",
     "emitter.response_map": "bindoptix (builds its EmitterResponseTable); physics in "

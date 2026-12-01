@@ -4,6 +4,52 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-01
+
+### Neu
+
+- **Zweite Lichtquelle im Workflow** (#176, Entwurf a): `add_raytatouille(model, system,
+  prefix)` importiert ein weiteres Raytatouille-System in ein Modell – etwa den Heizlaser eines
+  Dilatometers (808 nm, eigenes Objekt, eigene Wellenlängen und Felder) neben der Beleuchtung der
+  Kamera. Alle Kennungen des zweiten Systems (Blöcke, Ports, Sockets, Durchgänge, Äste, Pfade)
+  bekommen das Präfix, jeder seiner Blöcke den Parameter `rtt_source` mit der Kennung seiner
+  Quelle; die Blöcke des ersten Systems bleiben unmarkiert. Elemente, die beide Strahlengänge
+  durchlaufen (Dichroit, Objektiv), stehen in beiden Systemen als eigene Blöcke; ein Detektor
+  gehört zu einem System und bildet das Licht seiner Quelle ab – ein Detektor in der Probenebene
+  des Heizpfads liefert so das Bild für den Eingang `heating` von `hpfem.thermoelastic`. Das
+  Backend rechnet jeden Block im System seiner Quelle (eigene Systeme, Caches, Verschiebungen,
+  Posen und Antriebe: Flächen-Ids und Orte im Baum dürfen sich zwischen den Systemen wiederholen);
+  die Kohärenzgruppen einer weiteren Quelle tragen ihre Kennung, Licht zweier Quellen interferiert
+  nie. `system_from_model`/`system_from_graph` nehmen `source` (None: das erste System);
+  `rtt_source` bleibt beim Ersetzen eines Blocks erhalten (`validate.CARRIED`). Mit einer Quelle
+  rechnet alles wie bisher (Schlüssel `source`, dieselben Caches). Tests W109–W113: jeder
+  Detektor = sein System allein (bitgleich, beide Importreihenfolgen), Bewegungen bleiben in
+  ihrem System, inkohärente Summe zweier Quellen, Gauß-Heizstrahl analytisch (Leistung auf
+  1,3e−3) und als Heizbild von `hpfem.thermoelastic` wie der Gauß-Fleck aus den Parametern (auf
+  1,2 %), Gitter als Probe im zweiten System.
+
+- **Block `hpfem.bonded_part`** (#179, Stufe B1): ein gefügtes Bauteil – Zylinder (`part`:
+  Radius, Höhe, Stoffwerte) auf einer Klebschicht (`adhesive`: Dicke, Radius, Stoffwerte,
+  Schrumpf) auf dem Substrat (`substrate`, Halbraum) –, achsensymmetrisch mit hp-FEM über denselben
+  Adapter wie `hpfem.thermoelastic`: Dessen Schichten können jetzt an einem Radius enden
+  (`radii`); die Zellen außerhalb fehlen im Netz, Bauteilmantel, Schichtrand und Substratoberseite
+  daneben sind adiabatisch und spannungsfrei, das Netz ist zu Rändern und Grenzflächen hin
+  abgestuft. Lasten: Heizung auf der Oberseite des Bauteils (Eingang `heating` oder Gauß-Fleck,
+  stationär oder moduliert), Schrumpf der Klebschicht (#178 S1) und eine gleichmäßige
+  Temperaturänderung der ganzen Anordnung gegenüber dem spannungsfreien Zustand
+  (`temperature_change`, z. B. Abkühlen nach dem Härten). Der Boden des Substratblocks gleitet in
+  der Vorgabe (`support`), damit ein Substrat sich bei gleichmäßiger Erwärmung wie ein Halbraum frei
+  ausdehnt; eingespannt wahlweise. Ausgänge: `height` (u_z der von oben sichtbaren Fläche),
+  `residual` (Oberseite des Bauteils ohne Hub, daneben NaN), `motion` (Hub = mittlere Verschiebung
+  der Oberseite längs der Achse, Gauß–Legendre je Zellkante; Restverformung RMS und Spitze; Kippung
+  null aus Symmetrie; Hub über der Substratoberseite am Rand des Gebiets), `temperature`,
+  `profile`, `height_phase`, `report`. Referenzfälle: BP1 dünne Klebschicht mit Schrumpf s unter
+  einem steifen Bauteil, Hub −s t (1 + ν)/(1 − ν) – Fehler −0,31 t/a bei a/t = 25, 50, 100
+  (Toleranz t/a, Konvergenz erster Ordnung); BP2 gleichmäßiges ΔT bei einem α, Boden gleitend:
+  freie Ausdehnung, exakt (2e-13, Toleranz 1e-9); BP3 Bauteil so breit wie das Gebiet = der
+  Schichtstapel (≤ 7e-6, Toleranz 1e-3). Ohne Kehle, Konvektion, Kontakt am Schichtrand und
+  Kippung (B2, 3D).
+
 ## [0.9.0] - 2026-12-01
 
 ### Neu

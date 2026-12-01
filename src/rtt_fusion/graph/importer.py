@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +31,7 @@ from rtt_fusion.graph.model import (
     Graph,
     Node,
     PortSpec,
+    SocketKind,
     SocketSpec,
     data_out,
     light_in,
@@ -416,48 +417,213 @@ def _tree_entry(node: dict[str, Any], location: str, out: dict[str, dict[str, An
     return {str(s["id"]) for s in node.get("surfaces", []) if isinstance(s, dict) and "id" in s}
 
 
-def system_from_model(model: Model) -> dict[str, Any]:
+#: parameter naming the Raytatouille system a block belongs to (#176): the id of the `rtt.source`
+#: of a system imported with `add_raytatouille`; the blocks of the first system carry none
+SOURCE_PARAM = "rtt_source"
+
+_Branches = list[tuple[str, list[tuple[Any, Any, Any, Any]]]]
+
+
+def add_raytatouille(model: Model, system: Any, prefix: str) -> Model:
+    """Imports a further Raytatouille system into `model` (#176): a second light source with its
+    own object, wavelengths, fields and paths – the heating laser of a dilatometer beside the
+    camera's illumination. `model_from_raytatouille(system)` with every block id, port, socket,
+    traversal (`runs`), branch and path name prefixed with `prefix` (e.g. "heat_"), every block
+    (the source too) marked with `rtt_source` = the prefixed id of its source, merged into
+    `model` (in place; returned). Elements both systems use (a dichroic cube, an objective)
+    appear in both, as blocks of their own; a block belongs to one system and a detector images
+    the light of its own source only. Light of different sources never interferes (its coherence
+    groups carry the source's id). Raises ValueError if an id or a branch name exists."""
+    if not prefix or not re.fullmatch(r"[A-Za-z0-9_]+", prefix):
+        raise ValueError(f"prefix {prefix!r}: letters, digits and _ (e.g. 'heat_')")
+    sub = model_from_raytatouille(system)
+    ids = set(sub.nodes)
+
+    def nid(x: str) -> str:
+        return prefix + x if x in ids else x
+
+    def sock(name: str) -> str:
+        for head in ("from_", "to_"):
+            if name.startswith(head) and name[len(head) :] in ids:
+                return head + prefix + name[len(head) :]
+        return name
+
+    def run_key(key: str) -> str:
+        traversal, bar, channel = key.partition("|")
+        came, _, goes = traversal.partition(">")
+        return f"{nid(came)}>{nid(goes) if goes else ''}{bar}{channel}"
+
+    clash = sorted({nid(x) for x in ids} & set(model.nodes))
+    if clash:
+        raise ValueError(f"block ids exist already: {', '.join(clash)} (another prefix)")
+    names = {prefix + b.name for b in sub.branches}
+    clash = sorted(names & {b.name for b in model.branches})
+    if clash:
+        raise ValueError(f"branches exist already: {', '.join(clash)} (another prefix)")
+    source = nid("source")
+    below = max((n.position[1] for n in model.nodes.values()), default=-240.0) + 240.0
+    for n in sub.nodes.values():
+        params = dict(n.params)
+        if "runs" in params:
+            params["runs"] = {run_key(str(k)): v for k, v in params["runs"].items()}
+        if "paths" in params:
+            params["paths"] = [prefix + str(p) for p in params["paths"]]
+        if "rtt_paths" in params:
+            params["rtt_paths"] = [
+                {**p, "name": prefix + str(p["name"])} for p in params["rtt_paths"]
+            ]
+        params[SOURCE_PARAM] = source
+        model.add(
+            Node(
+                nid(n.id),
+                n.type_id,
+                n.name,
+                params=params,
+                position=(n.position[0], n.position[1] + below),
+                muted=n.muted,
+                sockets=tuple(
+                    replace(s, name=sock(s.name), label=nid(s.label))
+                    if s.kind is SocketKind.LIGHT
+                    else s
+                    for s in n.sockets
+                ),
+                through=tuple((sock(o), tuple(sock(i) for i in ins)) for o, ins in n.through),
+                ports=tuple(
+                    replace(
+                        p,
+                        name=nid(p.name),
+                        in_socket=sock(p.in_socket),
+                        out_socket=sock(p.out_socket),
+                    )
+                    for p in n.ports
+                ),
+            )
+        )
+    for c in sub.connections:
+        model.connections.append(
+            replace(c, a=(nid(c.a[0]), nid(c.a[1])), b=(nid(c.b[0]), nid(c.b[1])))
+        )
+    for b in sub.branches:
+        model.branches.append(
+            Branch(
+                prefix + b.name,
+                tuple(
+                    Step(
+                        nid(s.node),
+                        None if s.port_in is None else nid(s.port_in),
+                        None if s.port_out is None else nid(s.port_out),
+                        s.channel,
+                    )
+                    for s in b.steps
+                ),
+            )
+        )
+    meta = model.meta
+    meta.setdefault("imported_from", "raytatouille")
+    meta["raytatouille_paths"] = [
+        *meta.get("raytatouille_paths", []),
+        *(prefix + str(p) for p in sub.meta.get("raytatouille_paths", [])),
+    ]
+    meta["raytatouille_runs"] = [
+        *meta.get("raytatouille_runs", []),
+        *(
+            [nid(str(r[0])), nid(str(r[1])), nid(str(r[2])) if r[2] else "", r[3]]
+            for r in sub.meta.get("raytatouille_runs", [])
+        ),
+    ]
+    return model
+
+
+def node_sources(nodes: list[Node], branches: _Branches) -> dict[str, str | None]:
+    """The system each block belongs to (#176), by id: its `rtt_source`, else the marked source
+    of the branches through it if they all come from one (a part of the library added to a second
+    system), else None – the first system."""
+    by_id = {n.id: n for n in nodes}
+
+    def key(node_id: Any) -> str | None:
+        n = by_id.get(str(node_id))
+        value = None if n is None else n.params.get(SOURCE_PARAM)
+        return None if value is None else str(value)
+
+    through: dict[str, set[str | None]] = {}
+    for _, steps in branches:
+        if not steps:
+            continue
+        origin = key(steps[0][0])
+        for s in steps:
+            through.setdefault(str(s[0]), set()).add(origin)
+    out: dict[str, str | None] = {}
+    for n in nodes:
+        mark = n.params.get(SOURCE_PARAM)
+        if mark is not None:
+            out[n.id] = str(mark)
+            continue
+        seen = through.get(n.id, set())
+        out[n.id] = next(iter(seen)) if len(seen) == 1 else None
+    return out
+
+
+def _of_source(
+    nodes: list[Node], branches: _Branches, source: str | None
+) -> tuple[list[Node], _Branches]:
+    """The blocks and branches of one system (`node_sources`; a branch by its first block)."""
+    sources = node_sources(nodes, branches)
+    mine = [n for n in nodes if sources.get(n.id) == source]
+    return mine, [b for b in branches if b[1] and sources.get(str(b[1][0][0])) == source]
+
+
+def system_from_model(model: Model, source: str | None = None) -> dict[str, Any]:
     """The Raytatouille system of a model (ADR, Nachtrag 1): the system's settings and the tree
     from the source and the blocks (each node at its location), the paths from the branches
     (the events of each step from its block's `runs`). After an import without edits it is the
     imported system. A step through a block of another kind (a grating in place of a mirror)
     without events ends the branch's path as in `system_from_graph`; a Raytatouille block without
-    them is an error. Groups count with their active variant (resolved as for computing)."""
+    them is an error. Groups count with their active variant (resolved as for computing).
+    `source`: the system of a further source (`add_raytatouille`, its `rtt_source`); None: the
+    first system."""
     if model.groups:
         from rtt_fusion.graph.topology import flatten
 
         model = flatten(model)
-    branches = [
+    branches: _Branches = [
         (b.name, [(s.node, s.port_in, s.port_out, s.channel) for s in b.steps])
         for b in model.branches
     ]
     from rtt_fusion.graph.parts import prepare_parts  # new parts of the library are elements too
 
-    return _system(list(prepare_parts(model.nodes).values()), branches, strict=True)
+    nodes, branches = _of_source(list(prepare_parts(model.nodes).values()), branches, source)
+    return _system(nodes, branches, strict=True)
 
 
-def system_from_graph(graph: Graph) -> dict[str, Any] | None:
+def system_from_graph(graph: Graph, source: str | None = None) -> dict[str, Any] | None:
     """The Raytatouille system of an unrolled graph (S2): as `system_from_model`, from the data
     its blocks carry (copies `id@k` share them) and the branches in `graph.meta["branches"]`;
     a branch whose steps have no recorded events (a ghost, a step through a block of another
-    kind) is no path – the backend passes it block by block. None without data (an old graph)."""
-    nodes = [n for n in graph.nodes.values() if "@" not in n.id]
-    if not any(n.type_id == "rtt.source" and "rtt_system" in n.params for n in nodes):
-        return None
-    branches = [
+    kind) is no path – the backend passes it block by block. None without data (an old graph).
+    `source`: as in `system_from_model`."""
+    branches: _Branches = [
         (str(b["name"]), [(s[0], s[1], s[2], s[3] if len(s) > 3 else "") for s in b["steps"]])
         for b in graph.meta.get("branches", [])
     ]
+    nodes, branches = _of_source(
+        [n for n in graph.nodes.values() if "@" not in n.id], branches, source
+    )
+    if not any(n.type_id == "rtt.source" and "rtt_system" in n.params for n in nodes):
+        return None
     return _system(nodes, branches, strict=False)
 
 
-def _system(
-    nodes: list[Node], branches: list[tuple[str, list[tuple[Any, Any, Any, Any]]]], strict: bool
-) -> dict[str, Any]:
+def _system(nodes: list[Node], branches: _Branches, strict: bool) -> dict[str, Any]:
     by_id = {n.id: n for n in nodes}
-    source = next((n for n in nodes if n.type_id == "rtt.source"), None)
+    sources = [n for n in nodes if n.type_id == "rtt.source"]
+    source = sources[0] if sources else None
     if source is None or "rtt_system" not in source.params:
         raise ValueError("the model carries no Raytatouille system (import it again)")
+    if len(sources) > 1:
+        raise ValueError(
+            "several rtt.source blocks in one system: import a further system with "
+            "add_raytatouille (its blocks carry rtt_source)"
+        )
     d: dict[str, Any] = json.loads(json.dumps(source.params["rtt_system"]))
     entries: dict[str, dict[str, Any]] = dict(source.params.get("rtt_tree", {}))
     for node in nodes:  # a block that replaced a Raytatouille block keeps its data (rtt)

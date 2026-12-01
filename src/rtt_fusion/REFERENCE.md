@@ -148,6 +148,9 @@ fusion paths, diagnostics, cost). `Executor.check()` plans before every run (`Ex
   w_λ·w_field of the system (`wavelengths[].weight`, `fields.points[].weight`, ≥ 0, default 1;
   absolute, not normalised – a spectrum or a weighted extended source; amplitude × √(w_λ·w_field),
   for R and H, whole paths and node-wise); a group of weight 0 is not traced (#155).
+- Several Raytatouille sources (`add_raytatouille`, #176): the groups of a further source carry
+  its id as `CoherenceKey.source` (the first system keeps "source"), so their light never
+  interferes; a detector images the light of its own source only.
 - Splitters split into channels and combine coherently per group; a detector sums amplitudes of
   all bundles of one key, then intensities.
 - Branches name the way (`Branch(name, steps)`); a step through a group names the inner branch as
@@ -512,6 +515,16 @@ Import a system (dict, JSON text, `.rtt.json` path or `rt.System`): `model_from_
 `"field_tolerance"`. Swap a block, keeping its links: `replace_block(graph, reg, "test_mirror",
 Node("gr", "fg.grating", params=...))`.
 
+**A second source** (#176; a heating laser beside the camera's illumination): a Raytatouille
+system has one object, one wavelength list and one field list, so a light source of its own is a
+system of its own. `add_raytatouille(m, heating_system, "heat_")` imports it into the model `m`
+(in place): every id, port, branch and path name gets the prefix, every block `rtt_source =
+"heat_source"`. Elements both beams pass (dichroic, objective) are blocks in both systems. The
+backend computes each block in the system of its source; a detector belongs to one system (e.g.
+`heat_img` in the sample plane: link its `image` to `hpfem.thermoelastic.heating`).
+`system_from_model(m, "heat_source")` is the second system. A library part added to the second
+system belongs to it through its branches (or set `params["rtt_source"]`).
+
 **Write documents as models (version 2).** Import the system as a model and swap blocks there:
 `m = model_from_raytatouille(system)`, `replace_block(m, reg, "sample", Node("sample",
 "fg.grating", params=...))` – the connections and branch steps move to the new block's ports (a
@@ -596,7 +609,7 @@ Generated from the registry by `tools/gen_llm_reference.py`; do not edit by hand
 `python -m rtt_fusion.reference --blocks --live` prints it from the installed registry.
 
 <!-- BEGIN GENERATED: block catalogue (python tools/gen_llm_reference.py) -->
-46 block types. Per type: category and description; needs (optional packages); native = representations the evaluator computes in (the executor converts the rest at its ports); sockets as `name` in|out light:<accepted representations>[@side] or data:<type> (blocks of category source/domain/splitter/detector also get the data input `pose`, type drive); ports as name(in socket→out socket), the names `Model.connect` and branch steps use; through = output ← inputs it depends on; `param name type = default [unit] range of options – description`.
+47 block types. Per type: category and description; needs (optional packages); native = representations the evaluator computes in (the executor converts the rest at its ports); sockets as `name` in|out light:<accepted representations>[@side] or data:<type> (blocks of category source/domain/splitter/detector also get the data input `pose`, type drive); ports as name(in socket→out socket), the names `Model.connect` and branch steps use; through = output ← inputs it depends on; `param name type = default [unit] range of options – description`.
 
 ### analysis.camera_image
 analysis: Irradiance image of a detector with many rays.
@@ -821,6 +834,25 @@ splitter: Junction of unrolled branches: the sum of the light arriving at one st
 domain: Group (R28): a sub-model with variants; in the socket form it keeps the group's pose and exported parameters for the blocks inside.
 - needs: nothing (structural: `unroll`/`flatten` resolve it into its blocks); native: – (no evaluator)
 - sockets: + dynamic (per node, from the import or `unroll`)
+
+### hpfem.bonded_part
+data: Bonded part on an adhesive layer: stroke and deformation of its top under heating, adhesive shrinkage or a uniform temperature change (hp-FEM, axisymmetric).
+- needs: hpfem ≥ 0.7 (boundary heat flux, axisymmetric heat conduction; ≥ 0.8 for modulated heating); evaluator in `rtt_fusion.graph.hpfem_thermoelastic`, adapter `adapters.hpfem_thermoelastic` (`radii`: a cylindrical part on an adhesive layer on the substrate, axisymmetric; loads heating, shrinkage, uniform temperature change; `motion` the stroke and residual of the part's top); native: – (data block, no light)
+- sockets: `heating` in data:result; `height` out data:height_map; `residual` out data:height_map; `motion` out data:result; `temperature` out data:result; `profile` out data:result; `height_phase` out data:result; `report` out data:result
+- param `part` data = {…} (see `registry.get(...).params`) – the cylindrical part on top: radius (mm), height (mm), conductivity (W/(m K)), expansion (1/K), youngs_modulus (Pa), poisson_ratio, heat_capacity (ρc, J/(m³ K); for modulated heating), shrinkage (linear free shrinkage s; > 0 shrinks; steady only; default 0)
+- param `adhesive` data = {…} (see `registry.get(...).params`) – the adhesive layer under the part: thickness (mm; 0: the part sits on the substrate), radius (mm; 0: the part's), conductivity (W/(m K)), expansion (1/K), youngs_modulus (Pa), poisson_ratio, heat_capacity (ρc, J/(m³ K); for modulated heating), shrinkage (linear free shrinkage s; > 0 shrinks; steady only; default 0)
+- param `substrate` data = {…} (see `registry.get(...).params`) – the substrate, a half space to the depth of the domain: conductivity (W/(m K)), expansion (1/K), youngs_modulus (Pa), poisson_ratio, heat_capacity (ρc, J/(m³ K); for modulated heating), shrinkage (linear free shrinkage s; > 0 shrinks; steady only; default 0)
+- param `absorptance` number = 0.65 range 0…1 – share of the heating irradiance the part's top absorbs (1 − R); light beside the part is not absorbed
+- param `spot_power` number = 0.01 [W] range 0… – power of a Gaussian heating spot on the part's axis (without a heating input); 0: no heating
+- param `spot_radius` number = 0.05 [mm] range 1e-06… – 1/e² radius of the Gaussian heating spot (without a heating input)
+- param `frequency` number = 0.0 [Hz] range 0… – modulation of the heating; 0: steady; > 0: amplitudes and phase lags (needs heat_capacity ρc everywhere; no shrinkage, no temperature_change)
+- param `temperature_change` number = 0.0 [K] – uniform temperature change of the whole assembly against its stress-free state (e.g. < 0: cooled down from the curing temperature); steady only
+- param `support` choice = "sliding" of sliding|clamped – bottom of the computed substrate block: sliding (u_z = 0; a substrate of one material expands freely like a half space) or clamped
+- param `domain_radius` number = 0.0 [mm] range 0… – radius and depth of the computed domain (heat sink there); 0: 20 × the part (or the adhesive) and 100 × the spot
+- param `order` integer = 3 range 1…8 – polynomial order
+- param `cells_per_spot` integer = 12 range 2…200 – cells across the heated spot and across the part's top (the mesh grows away from them and is graded towards the edges and interfaces)
+- param `points` integer = 101 range 3…2001 – grid of the outputs without a heating input (points per edge)
+- param `size` number = 0.0 [mm] range 0… – edge of the output grid without a heating input; 0: 1.25 × the diameter of the part (or the adhesive)
 
 ### hpfem.grating
 splitter: Periodic sample computed by hp-FEM (finite elements): diffraction orders as channels.
@@ -1233,8 +1265,9 @@ Signatures abbreviated; `reg` = `NodeTypeRegistry`; (g) = re-exported by `rtt_fu
   curves, x_label, y_label, unit)`, `Curve(name, x, y)`.
 - `backend_rtt`: `EVALUATORS` (rtt.source/section/splitter/mirror/detector, rtt.part.*),
   `detector`, `foreign_blocks`.
-- `importer` (g: `model_from_raytatouille`, `graph_from_raytatouille`, `new_system`),
-  `system_from_model(model)`, `system_from_graph(graph)`, `NEW_SYSTEM`; `parts.PARTS`,
+- `importer` (g: `model_from_raytatouille`, `graph_from_raytatouille`, `new_system`,
+  `add_raytatouille(model, system, prefix)`), `system_from_model(model, source=None)`,
+  `system_from_graph(graph, source=None)`, `node_sources(nodes, branches)`, `NEW_SYSTEM`; `parts.PARTS`,
   `parts.prepare_parts(nodes)`.
 - `pose`: `Isometry(rotation, translation)` (`from_pose`, `@`, `inverse`, `point`, `vector`),
   `rotation_xyz`, `angles_xyz`, `placement(node)`, `posed(node)`, `offset_of`, `COMPONENTS`.

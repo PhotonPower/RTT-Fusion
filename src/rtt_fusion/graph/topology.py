@@ -1014,7 +1014,8 @@ def replace_in_model(model: Model, registry: NodeTypeRegistry, node_id: str, new
     position and name unless `new` sets them); the connections and branch steps move to its ports
     (`replacement_ports`; a step's channel of the old block goes), data links it has no socket for
     go, and a block that replaced a Raytatouille block keeps that block's data (`rtt`, `runs` keyed
-    by the new ports) – the element stays in the system the Raytracer draws (ADR Nachtrag 1)."""
+    by the new ports) – the element stays in the system the Raytracer draws (ADR Nachtrag 1) –
+    and the system it belongs to (`rtt_source`, #176)."""
     old = model.nodes[node_id]
     mapping = replacement_ports(model, registry, node_id, new)
     params = dict(new.params)
@@ -1027,6 +1028,8 @@ def replace_in_model(model: Model, registry: NodeTypeRegistry, node_id: str, new
             runs.setdefault(f"{mapping.get(a, a)}>{mapping.get(b, b) if b else b}|", value)
         if runs:
             params["runs"] = runs
+    if "rtt_source" in old.params and "rtt_source" not in params:  # its system (#176)
+        params["rtt_source"] = old.params["rtt_source"]
     placed = replace(
         new,
         id=node_id,

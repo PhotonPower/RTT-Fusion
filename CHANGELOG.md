@@ -8,6 +8,18 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ### Neu
 
+- **Eingang `height` am Spiegel** (#173): Eine Höhenkarte – die Verformung aus
+  `hpfem.thermoelastic` oder eine gemessene Topografie – liegt auf der Fläche eines `rtt.mirror`
+  (zusätzlicher `grid_sag`-Term; eine vorhandene Form bleibt). Damit rechnet die Kette Heizung →
+  Verformung → Interferogramm in einem Workflow. Lage in den lokalen Flächenkoordinaten
+  (`height_offset`), Höhen zum Licht (Sag = −h, `docs/konventionen.md`); das Raster deckt die ganze
+  Öffnung (dahinter 0 oder der Randwert, `height_outside`; Strahlen jenseits eines Rasters gingen
+  verloren), höchstens 1025 Knoten je Achse; Karten mit Lücken (NaN) werden abgelehnt. Die
+  Höhenkarte geht in den Schlüssel der Caches ein und wird je Sweep einmal ausgewertet. Tests: eine
+  gleichmäßige Höhe h = der um h zum Licht verschobene Spiegel (Michelson, auf 1e-6); eine
+  Sinus-Höhe verschiebt die Phase des Interferogramms (vier Phasenschritte) um 2 k h (auf 5 %);
+  ohne Verbindung unverändert.
+
 - **Durchsichtige Schichten in `hpfem.thermoelastic`** (#175, Stufe L1): je Schicht des `stack`
   die Brechzahl `refractive_index` und `thermo_optic` (dn/dT, 1/K); durchsichtig sind die
   obersten Schichten mit Brechzahl, das Substrat bleibt undurchsichtig. Neue Ausgänge:

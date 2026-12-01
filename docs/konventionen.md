@@ -18,6 +18,15 @@ Verbindlich für alle Ports und Adapter; sie sind die von Raytatouille (`docs/ar
   Verschiebung ihrer Oberseite). Modulierte Heizung: Amplitude und Phasenverzögerung arg θ in Grad
   (T = T̄ + Re(θ e^(−iωt)), positiv: die Antwort folgt der Heizung später).
 
+## Höhenkarten auf Flächen
+
+Eine Höhenkarte (`height_map`, Höhen in mm, Ausdehnung in mm) am Eingang `height` eines
+`rtt.mirror` (#173) liegt in den lokalen Koordinaten x, y der Fläche, ihre Mitte auf dem Scheitel
+plus `height_offset`. Höhen zeigen zum einfallenden Licht – wie die Ausgänge von
+`hpfem.thermoelastic` und `kli.height_map` –, der Sag der Fläche ist −h (die lokale z-Achse eines
+Raytatouille-Spiegels zeigt in Richtung des einfallenden Lichts). Eine gleichmäßige Höhe h wirkt wie
+der um h zum Licht verschobene Spiegel (`drive` = −h); Test `tests/test_surface_height.py`.
+
 ## Ports
 
 Ein Port ist eine Ebene z = const mit

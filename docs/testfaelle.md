@@ -153,6 +153,11 @@ Status: ✅ umgesetzt und grün, ◐ teilweise, ○ offen.
 | W106 | Höhenkarte über Port-Daten; Statistik einer bekannten Karte | bitgleich (NaN eingeschlossen); Mittelwert, RMS, Spitze-Tal nach Definition | exakt; 1e−12 | KLI-0 | ✅ | `test_height_map.py` |
 | W107 | Ansichten anderer Blöcke: Bild mit Einheit in `display.image`, Kurven in `display.plot` | Einheit, Achsen und Kurven unverändert; Kamerabild wie bisher W/mm² | exakt | KLI-0 | ✅ | `test_height_map.py` |
 | W108 | Sweep um einen Sweep (Toleranz um einen Scan, KLI-U): analytischer Michelson, innerer Scan von Spiegel B, äußerer Sweep verlängert Arm A um zwei innere Schritte | innere Kurve um genau zwei Stellungen verschoben; äußeres Maß = Mittel der inneren | 1e−9 rel.; 1e−12 | KLI-U | ✅ | `test_meta.py` |
+| W109 | Zweite Quelle (#176, `add_raytatouille`): Kamerasystem (Blende r = 1 mm, 0,55 µm) und Heizsystem (r = 0,5 mm, 0,808 µm), beide mit den Flächen STO/IMG und den Elementen stop/img, zwei Feldpunkte; ganze Pfade und knotenweise; Importreihenfolge getauscht | jeder Detektor = Bild seines Systems allein (Modell nur aus diesem System); Leistung π je Feldpunkt | 1e−12 der Spitze (gemessen bitgleich); 2e−2 | #176 | ✅ | `test_second_source.py` |
+| W110 | Bewegung bleibt in ihrem System (#176): `offset`, `pose_offset`, `drive` am Heizdetektor (Flächen-Id, Ort im Baum und Normale wie beim Kameradetektor) | Kamerabild = Kamerasystem allein unbewegt; Heizbild = Heizsystem allein mit derselben Bewegung | 1e−12 (gemessen bitgleich; ohne die Trennung schlagen alle sechs Fälle fehl) | #176 | ✅ | `test_second_source.py` |
+| W111 | Licht zweier Quellen inkohärent (#176): derselbe Strahl (0,55 µm) aus zwei Systemen, Bündel hinter den Blenden auf einer Ebene | Schlüssel `source` bzw. `heat_source`; Summe der Intensitäten = 2 × ein Strahl (unter einem Schlüssel wären es 4 ×) | 1e−9 rel. | #176 | ✅ | `test_second_source.py` |
+| W112 | Heizbild aus dem Strahlengang (#176): Gauß-Strahl (Amplitude e^(−ρ²/w²), w = 0,5, Pupille a = 0,1 mm) auf einen Detektor in der Probenebene; das Bild als `heating` von `hpfem.thermoelastic` (A = 0,65) | Leistung π w²/2 (1 − e^(−2/w²)), Spitze 1/a², 1/e²-Radius w·a (Gauß, analytisch); absorbiert A · Bildleistung, Höhe und Temperatur wie der Gauß-Fleck des Blocks aus `spot_power`/`spot_radius` | 5e−3 (gemessen 1,3e−3); 2e−2 (gemessen: absorbiert 1,2e−2 gegen A·P, Mitte 5,2e−3, Temperatur 5,1e−3 – hp-FEM 0.7 und Raytatouille in zwei Umgebungen) | #176 | ✅ (Kette ohne hp-FEM 0.7 übersprungen) | `test_second_source.py` |
+| W113 | Gitter im zweiten System (#176): Linnik-Arm als Heizsystem, Probe durch `fg.grating` mit Spiegeltabelle ersetzt (W22) | Bild des Linnik allein mit Spiegel; Kamerabild unverändert; `rtt_source` bleibt am Ersatzblock | 1e−9 der Spitze | #176 | ✅ | `test_second_source.py` |
 | W75 | Daten im Workflow statt Dateien (CAD ADR 0010, W4; Befund: ein `.rttf` mit Gitterprobe rechnete auf einem anderen Rechner nicht, „cannot read …“): `fg.grating` mit eingebetteter Jones-Tabelle (`table_data`) bzw. FourierGrating-Konfiguration (`config`), `fg.stack` mit `config`; Einbetten in Modell, Gruppenvariante und Socket-Graph | Ordnungen (Richtung, Amplitude, OPL, PRT) wie mit der Datei (W19/W26), Stapel wie mit der Datei und Fresnel (ST0); Pfad danach leer, Dokument ohne Pfad rechnet nach Löschen der Datei; unlesbare Datei `graph.file_unreadable`, relative CAD-Datei absolut und `graph.file_external`; ohne Datei und Kopie `exec.param` mit Hinweis auf „Check workflow“ | exakt (Stapel gegen Fresnel 1e−11) | ADR 0010 | ✅ | `test_embedded.py` |
 | W74 | Meta-Block über Blöcke eines anderen Prozesses (#70): `meta.sweep` über den Referenzspiegel des Michelson, per Antrieb und per Pose (`pose_offset[2]`), die `rtt.*`-Blöcke hinter einem Lieferanten; Lieferant mit einem vorbereiteten Lauf, Parameter 40 → 20 → 40 | wie im Prozess der Engine (cos²); der Lieferant sieht 40, 20, 40 | 1e−12 | ADR 0010 D6 | ✅ | `test_remote_blocks.py` |
 | W73 | Linnik mit Phasengitter als Probe (CAD ADR 0010, W4): der Block `fg.grating` bei einem Lieferanten hinter einem JSON-Kanal, wie im FourierGrating-Plugin von Raytatouille Fusion | Kamerabild wie mit dem Gitter im Prozess der Engine | 1e−12 | ADR 0010 | ✅ | `test_grating_rtt.py` |
@@ -499,6 +504,55 @@ Dickenänderung Δd = d ε* (1 + ν)/(1 − ν); für ν → 0,5 geht sie gegen 
 | TE2 | schrumpfender durchsichtiger Film (TE1, steifes Substrat), ohne Heizung | Δ(OPL) = n Δd; Substratoberseite bleibt | 2e-5 (5e-4); 2e-4 von Δd |
 | TE2 | Block: oberste Grenzfläche, Fehler im Stapel | = `height`; Brechzahl am Substrat, durchsichtig unter undurchsichtig, dn/dT ohne n abgewiesen | exakt |
 
+## BP1–BP4: gefügtes Bauteil `hpfem.bonded_part` (#179, Stufe B1)
+
+Achsensymmetrisches Modell (Adapter `hpfem_thermoelastic`, `radii`): ein zylindrisches Bauteil
+(Radius a, Höhe h) auf einer Klebschicht (Dicke t, Radius a_k) auf dem Substrat, das bis zum Rand
+r = R und zur Tiefe R des Gebiets reicht (unter der Oberseite des Bauteils). Die Zellen jenseits
+der Radien fehlen im Netz: Bauteilmantel, Schichtrand und Substratoberseite daneben sind
+adiabatisch und spannungsfrei, die Heizung tritt nur durch die Oberseite des Bauteils ein. Der Hub
+ist die mittlere Verschiebung der Oberseite längs der Achse, ū = ∫ u_z dA / A (Gauß–Legendre mit
+p + 1 Punkten je Zellkante, exakt für das FE-Feld), die Restverformung u_z − ū; die Kippung ist
+aus Symmetrie null. Test: `test_hpfem_thermoelastic.py`.
+
+**BP1 – Schrumpf einer dünnen Klebschicht unter einem steifen Bauteil.** Zwischen zwei starren,
+ebenen Flächen ist die Schicht seitlich behindert (ε_rr = ε_θθ = 0); abseits des Rands hängt nichts
+von r ab, und mit u_r ≡ 0 sind alle Gleichgewichtsbedingungen erfüllt. Das Bauteil ist frei, also
+trägt die Schicht im Inneren keine Normalspannung, σ_zz = 0: das ist die einachsige Dehnung aus
+TE1–TE2 mit ε* = −s, der Hub ū = −s t (1 + ν)/(1 − ν) (Quelle uniaxial-eigenstrain). Am freien
+Rand entspannt sich ein Streifen etwa der Breite t (Flächenanteil 2t/a); der relative Fehler
+fällt daher wie t/a. Abnahme: |Fehler| < t/a für a/t = 25, 50, 100 und Konvergenz erster Ordnung,
+Fehler(25)/Fehler(100) = 4 auf 10 %. Bauteil (Höhe a/2) und Substrat 1000-mal steifer als die
+Schicht (E 3 GPa, ν 0,35), t = 10 µm, s = 1 %, Gebiet 10 a.
+
+**BP2 – gleichmäßige Temperaturänderung bei einem Ausdehnungskoeffizienten.** Haben alle Stoffe
+dasselbe α (E und ν verschieden) und ändert sich die Temperatur überall um ΔT, so ist
+u = α ΔT (r, z − z_Boden) spannungsfrei: die Dehnung α ΔT I ist die Eigendehnung, Gleichgewicht und
+spannungsfreie Ränder gelten mit σ = 0, und mit gleitendem Boden (nur u_z = 0) sowie u_r = 0 auf der
+Achse sind alle Randbedingungen erfüllt (Quelle free-thermal-expansion). Das Feld ist linear, liegt
+also im FE-Raum: exakt bis auf Rundung. Hub α ΔT R, Hub über der Substratoberseite am Rand des
+Gebiets α ΔT (h + t). Mit eingespanntem Boden ist der Substratblock verspannt (der Hub weicht um
+34 % ab) – deshalb gleitet der Boden des Blocks in der Vorgabe.
+
+**BP3 – Bauteil so breit wie das Gebiet.** a = a_k = R ist dieselbe Randwertaufgabe wie der
+Schichtstapel von `hpfem.thermoelastic` (anderes, an den Rändern verfeinertes Netz): Glas 50 µm,
+Epoxid 10 µm mit Schrumpf 0,2 %, Silizium, Gauß-Fleck 10 mW (Radius 50 µm), R = 2 mm.
+
+| Fall | Größe | Sollwert | Ergebnis |
+| --- | --- | --- | --- |
+| BP1 | Hub, a/t = 25 / 50 / 100 (p = 3; 6900 / 8900 / 10900 Freiheitsgrade) | −s t (1 + ν)/(1 − ν) = −0,208 µm | −1,22e-2 / −6,14e-3 / −3,12e-3 = −0,31 t/a (Toleranz t/a); Verhältnis 3,93 (4 ± 0,4); mit p = 4 −0,31 t/a ebenso |
+| BP1 | Restverformung des steifen Bauteils (RMS) | 0 (eben bis auf E_k/E_b) | 1,3e-4 · \|ū\| (Toleranz 1e-3) |
+| BP2 | Hub, Restverformung, Sichtfläche, Hub über dem Substrat (ΔT = 20 K, α = 5e-6, Klebschicht breiter als das Bauteil, R = 5 mm) | α ΔT R; 0; α ΔT (R − Tiefe); α ΔT (h + t) | 2e-13; 7e-15; 1,5e-12 (Toleranz 1e-9) |
+| BP2 | Block: ΔT = −40 K, ein α, Ausgang `motion` | `stroke_over_substrate_nm` = α ΔT (h + t) | 1e-9 |
+| BP3 | absorbierte Leistung, Temperatur der Mitte, u_z der drei Grenzflächen in der Mitte | Schichtstapel (`radii` ohne Rand) | 2,6e-6 (Toleranz 1e-4); 3,1e-6 (1e-3); ≤ 6,7e-6 der größten Verschiebung (1e-3) |
+| BP4 | Block: Glasbauteil 0,5 × 0,3 mm auf 10 µm Epoxid auf Silizium, 10 mW | Ausgänge vollständig, Restverformung neben dem Bauteil NaN, Hub > 0, eine Lösung je Parameter; Fehler (Radius 0, negative Dicke, Schrumpf oder ΔT bei Modulation, unbekannte Lagerung, Brechzahl) abgewiesen | Hub 4,05 nm, Restverformung RMS 3,9 nm (16 000 Freiheitsgrade, 2 s); bei 10 Hz Hub 0,56 nm, Phase 88,9° (4 s) |
+
+Grenzen: keine Kehle (die Schicht endet senkrecht), kein Kontakt und keine Ablösung am
+Schichtrand (linear-elastisch), keine Konvektion (Biot-Zahl h a/κ ≈ 10⁻² für ein Bauteil von 1 mm
+bei h = 10 W/(m² K) und κ ≈ 1 W/(m K)), Lagerung des Bauteils beim Aushärten nicht modelliert
+(frei), keine Kippung (B2, 3D). Bei Modulation hoher Frequenz wird das Netz in der Wellenzone fein
+(1 kHz: etwa 21 000 Freiheitsgrade komplex, 16 s).
+
 ## CN1–CN9: Kamerarauschen (#174)
 
 Block `analysis.camera_noise`, lineares Kameramodell nach EMVA 1288 (Quelle emva1288). Sollwerte
@@ -518,6 +572,67 @@ fester `seed`; mit 30 weiteren Seeds geprüft. Test: `test_camera_noise.py`.
 | CN7 | `noise` = `expectation` | η μ_p + μ_I t, σ aus Gl. 14 / Anzahl Bilder, DN ungerundet | 10⁻¹² |
 | CN8 | Nachweisgrenze | μ_p.min nach Gl. 26; Bild bei der Schwelle hat SNR 1 (1 und 16 Bilder) | 10⁻¹² |
 | CN9 | Quelle → `optics.detector` → `analysis.camera_noise` → `display.image` | Erwartungswert 1002 e⁻, Einheit e⁻ in der Anzeige | 10⁻⁶ |
+
+## TR1–TR6: Thermoreflexion am Spiegel (#177, Stufe 1)
+
+Eingang `temperature` (Datentyp `temperature_map`) und Parameter `thermoreflectance` C_TR von
+`rtt.mirror`: R = R₀ (1 + C_TR ΔT), Amplitudenfaktor √(1 + C_TR ΔT) je Reflexion an der Fläche am
+Auftreffpunkt (Quelle farzaneh-tr; nur Betrag, nicht Phase). System: Michelson aus Raytatouilles
+Referenzen (`tests/data/michelson.rtt.json`, 5 mm Strahl, 30 Ringe, Kamera 64 × 48 auf 8 × 6 mm);
+Testspiegel und Kamera stehen beide bei (−90°, 0, 0), der Strahl läuft längs ihrer Normalen: Pixel
+(u, v) sieht den Spiegelpunkt (x, y) = (u, v). Test: `test_thermoreflectance.py`.
+
+| Fall | Größe | Sollwert | Ergebnis |
+| --- | --- | --- | --- |
+| TR1 | gleichmäßiges ΔT, Referenzarm stumm; ganze Pfade, knotenweise (1 + C_TR ΔT = 0,99) und Felder H (1 mm Gauß-Strahl, 1,1) | Bild × (1 + C_TR ΔT) | 1e-12 bzw. 1e-9 (gemessen ≤ 1,4e-15, H 2,2e-15) |
+| TR2 | Gauß-Fleck ΔT₀ = 20 K, w = 1 mm bei (0,8; −0,5) mm, C_TR = 1e-4 /K | (heiß − kalt)/(kalt · C_TR) = ΔT(u, v) im beleuchteten Inneren (952 Pixel); gespiegelt in x oder y passt nicht | 1e-2 ΔT₀ (gemessen 6,1e-3; Schranke der linearen Interpolation über die Strahldreiecke ½ R² max\|∂²ΔT\| = 7,1e-3, R ≤ 0,060 mm, Quelle lin-interp-triangle) |
+| TR2 | knotenweise gegen ganze Pfade, mit und ohne Höhenkarte (#173) am selben Spiegel | dasselbe Bild | 1e-9 (gemessen 1e-15); mit Höhenkarte 1e-7 (gemessen 4,3e-9: Neigung der Karte, vektorielles Bild knotenweise, W43) |
+| TR3 | Michelson, vier Referenzstellungen λ/(8 n) (n der Luft aus Raytatouille), C_TR ΔT = −0,5 | Phase unverändert; Kontrast V = 2 √(I₁ I₂)/(I₁ + I₂) mit den Armen einzeln (je der andere stumm) = 0,9428 | Phase 1e-9 rad (gemessen 3e-14), Kontrast 1e-9 (gemessen 1,8e-10), kalt V = 1 (2e-10) |
+| TR3 | Sinus-Höhenkarte (A = 30 nm, #173) plus Gauß-Fleck (C_TR = 1e-2 /K) | Phase = die der Höhenkarte allein; Kontrast sinkt im Fleck | 1e-9 rad (gemessen 9e-16); Kontraständerung 3,6e-3 |
+| TR4 | ohne Verbindung (C_TR ≠ 0), mit Verbindung und C_TR = 0; Karte mit NaN; 1 + C_TR ΔT < 0; Höhenkarte am Eingang `temperature` | Bild wie ohne Karte; `exec.param`; `graph.data_type_mismatch` | bitgleich |
+| TR5 | zwei Michelson als zwei Quellen (#176, beide mit Fläche `M2`), Temperatur am Testspiegel des einen bzw. des anderen | Kamera des anderen Systems unverändert, die des heißen ändert sich | bitgleich |
+| TR6 | `hpfem.thermoelastic`, `hpfem.bonded_part`: Ausgang `temperature_map` | Werte der Ansicht `temperature` auf dem Raster von `height`; eine Lösung für alle Ausgänge | exakt (ohne hp-FEM übersprungen; `test_hpfem_thermoelastic.py`) |
+
+Grenzen (Stufe 1): keine temperaturabhängige Phase der Reflexion (Stufe 2), C_TR unabhängig von
+Einfallswinkel, NA, Polarisation und Wellenlänge, keine Thermoreflexion durchsichtiger Schichten
+(dn/dT, #175); bei modulierter Heizung wirkt die Amplitude der Karte statisch. Offen aus der
+Abnahme des Issues: die Kette mit dem Referenzfall Epoxid auf Aluminium (hp-FEM-Lauf, auf dem
+Server).
+
+## CU1–CU6: Härtungsmodell `material.curing` (#178, Stufe S2)
+
+Formmodell vom Härtungslicht zum Schrumpf (Quellen cure-first-order, lewoczko2017,
+bogetti-gillespie), punktweise auf dem Raster des Bildes der Bestrahlungsstärke E (W/mm², negative
+Werte als 0):
+
+- Dosis D = E t in mJ/cm² (1 W/mm² · 1 s = 1 J/mm² = 10³ mJ/10⁻² cm² = 10⁵ mJ/cm²); mit dem
+  Intensitätsexponenten a die wirksame Dosis D = E_ref (E/E_ref)^a t (a = 1, Vorgabe: reziprok);
+- Umsatz: Kinetik erster Ordnung im verbleibenden Umsatz, dp/dt = k (p_max − p), mit einer Rate
+  proportional zur Bestrahlungsstärke, k = E/D_c; Beginn, sobald die Schwellendosis D₀ erreicht
+  ist (etwa ein verbrauchter Inhibitor). Bei konstantem E integriert: p = p_max (1 − e^(−k (t −
+  t₀))), t₀ = D₀/E, also p = p_max (1 − e^(−(D − D₀)/D_c)) für D > D₀, sonst 0 – nur die Dosis
+  zählt. Mit k = (E_ref/D_c)(E/E_ref)^a dasselbe mit der wirksamen Dosis;
+- linearer freier Schrumpf linear im Umsatz: s = s_max p/p_max, s_max der Schrumpf am Ende der
+  Härtung (p = p_max); als Volumenschrumpf S_V angegeben s_max = S_V/3 (kleine Dehnungen: die
+  Eigendehnung −s I ändert das Volumen um −3 s).
+
+Grenzen: keine Abschwächung in der Tiefe (die ganze Schicht erhält die Dosis der Oberfläche), keine
+Sauerstoffinhibierung (außer als gleichmäßige Schwelle), keine Nachhärtung im Dunkeln, p_max
+unabhängig von Intensität und Temperatur, keine Wärme von Licht und Reaktion, kein Übergang
+flüssig → fest: Der vom flüssigen Zustand an gezählte Schrumpf wirkt in einem linear-elastischen
+Festkörper; Verschiebungen sind brauchbar, Spannungen überschätzt. Ohne Stoffdaten des Harzes sind
+D_c, D₀, p_max und s_max Platzhalter. Sollwerte: die geschlossene Form, im Test unabhängig vom
+Block ausgewertet (skalares `math.exp` je Pixel, Einheiten aus mW/W und mm²/cm²). Test:
+`test_curing.py`.
+
+| Fall | Größe | Sollwert | Ergebnis |
+| --- | --- | --- | --- |
+| CU1 | gleiche Dosis 300 mJ/cm² bei 10, 100 und 1000 mW/cm² (D_c 150, D₀ 20 mJ/cm², p_max 0,8, s_max 1,2 %) | gleicher Umsatz und Schrumpf; geschlossene Form | 1e-12 |
+| CU2 | Intensitätsexponent a = 0,5, E_ref 100 mW/cm² | wirksame Dosis E_ref (E/E_ref)^a t; bei gleichem E t härtet das schwache Licht mehr; bei E = E_ref wie reziprok | 1e-12 |
+| CU3 | Karte 6 × 9 (Gauß-Fleck bis 200 mW/cm², eine Ecke dunkel), 2 s; Volumenschrumpf 3 s_max | p und s je Pixel nach der geschlossenen Form, die Karte kreuzt die Schwelle; Raster, Einheit „1“ und Hinweis des Eingangs übernommen; Bericht: Dosis min/Mittel/max, Anteil unter der Schwelle, Belichtung bis 0,95 p_max am Maximum (D₀ + D_c ln 20)/E | 1e-12 |
+| CU4 | Grenzen: E = 0, t = 0, D = D₀, D = 10⁴ D_c, negatives E; Fehler | 0; 0; 0; p_max und s_max; 0; abgewiesen: Bild mit Einheit, nicht endlich, D_c = 0, p_max außerhalb (0, 1], t oder D₀ < 0, unbekannte Schrumpfart, a = 0, E_ref = 0 bei a ≠ 1 | exakt bzw. 1e-12 |
+| CU5 | Quelle → `optics.detector` → `material.curing` → `display.image` | Umsatz der gleichmäßigen Bestrahlungsstärke 150 mW/cm², Einheit „1“ | 1e-6 |
+| CU6 | `shrinkage` → Eingang `shrinkage` von `hpfem.thermoelastic` (Harzfilm 10 µm auf Si, Gebiet 1 mm), Executor | wie der Parameter `shrinkage` der obersten Schicht mit s aus der geschlossenen Form (s = 1,014 %); R-S1: −s d (1 + ν)/(1 − ν) | 7e-15 (Toleranz 1e-9); −211,6 nm gegen −210,7 nm, 4,5e-3 (1,2e-2, wie TE1) |
 
 ## Kette Heizung → Verformung → Interferogramm (#173, #165)
 

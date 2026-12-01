@@ -30,6 +30,12 @@ Reference cases (independent of the adapter):
   substrate's top, (1 + ν_s) α_s |θ(d)|, gives a relative error ≤ 2ν (1 + ν_s) α_s |θ(d)| /
   ((1 + ν) α |θ̄|), θ̄ the film's mean.
 - R-L2 a shrinking transparent film (R-S1) without heating: Δ(OPL) = n Δt.
+- BP1 (#179 B1) a thin adhesive layer (t, ν) with free shrinkage s bonded between a stiff part
+  (radius a) and a stiff substrate: away from its edge in uniaxial strain (R-S1), the stroke
+  −s t (1 + ν)/(1 − ν); the free edge relaxes a band about t wide, so the error falls as t/a.
+- BP2 one α everywhere, a uniform ΔT, the bottom sliding: free expansion without stress,
+  u = α ΔT (r, z − z_bottom) – linear, so the FE space holds it exactly.
+- BP3 part and adhesive as wide as the domain are the layered stack (the same problem).
 
 Needs hp-FEM with the boundary heat flux and the axisymmetric heat conduction (skips otherwise).
 """
@@ -54,7 +60,13 @@ from rtt_fusion.graph import Graph, Node
 from rtt_fusion.graph.display import View
 from rtt_fusion.graph.execute import Context, ExecutionError
 from rtt_fusion.graph.heightmap import HeightMap
-from rtt_fusion.graph.hpfem_thermoelastic import SILICON, TYPE, thermoelastic
+from rtt_fusion.graph.hpfem_thermoelastic import (
+    EPOXY_LAYER,
+    GLASS_PART,
+    SILICON,
+    TYPE,
+    thermoelastic,
+)
 from rtt_fusion.graph.imaging import Image
 
 SI = ad.Layer.of(SILICON)
@@ -135,6 +147,37 @@ def test_block_with_a_gaussian_spot_and_with_its_image() -> None:
     assert from_image["centre_displacement_nm"] == pytest.approx(
         report["centre_displacement_nm"], rel=2e-2
     )
+
+
+def test_temperature_map_is_the_temperature_on_the_grid_of_height() -> None:
+    """#177: `temperature_map` (data type `temperature_map`, for the thermoreflectance of
+    `rtt.mirror`) holds the values of the displayed `temperature` on the grid of `height`; in
+    `hpfem.bonded_part` as well. One solution for all outputs."""
+    from rtt_fusion.graph.hpfem_thermoelastic import BONDED_TYPE
+    from rtt_fusion.graph.thermoreflectance import TemperatureMap
+
+    for t in (TYPE, BONDED_TYPE):
+        assert any(
+            s.name == "temperature_map" and s.accepts == frozenset({"temperature_map"})
+            for s in t.sockets
+        )
+    node = Node("te", TYPE.type_id, params={"spot_power": 0.01, "spot_radius": 0.05, "points": 41})
+    shared: dict[str, Any] = {}
+    tmap = _evaluate(node, "temperature_map", shared=shared)
+    view = _evaluate(node, "temperature", shared=shared)
+    height = _evaluate(node, "height", shared=shared)
+    assert isinstance(tmap, TemperatureMap) and view.image is not None
+    assert np.array_equal(tmap.values, view.image.values)
+    assert tmap.extent == height.extent and tmap.values.shape == height.heights.shape
+    assert tmap.values[20, 20] == tmap.values.max() > 0
+    assert len(shared["hpfem_thermoelastic"]) == 1
+    bonded = _bonded_block()
+    shared = {}
+    btmap = _evaluate_bonded(bonded, "temperature_map", shared)
+    bview = _evaluate_bonded(bonded, "temperature", shared)
+    assert isinstance(btmap, TemperatureMap)
+    assert np.array_equal(btmap.values, bview.image.values)
+    assert len(shared["hpfem_bonded_part"]) == 1
 
 
 def _layered_1d(film: ad.Layer, sub: ad.Layer, frequency: float, q_w_m2: float) -> complex:
@@ -461,3 +504,162 @@ def test_block_errors() -> None:
         _evaluate(
             Node("te", TYPE.type_id, params={"stack": [dict(SILICON, thickness=1.0)]}), "height"
         )
+
+
+# --- BP1–BP4 (#179 B1): a part bonded on an adhesive layer (`radii`, block `hpfem.bonded_part`) ---
+
+
+def _bonded_layers(
+    a: float, t: float, shrinkage: float, stiffer: float
+) -> tuple[ad.Layer, ad.Layer, ad.Layer]:
+    """A part (radius a, height a/2) on a resin layer t thick with free shrinkage s on a
+    substrate; part and substrate `stiffer` times the resin's E = 3 GPa."""
+    part = ad.Layer("part", 0.5 * a, 1.0, 7e-6, stiffer * 3e9, 0.2)
+    glue = ad.Layer("glue", t, 0.2, 60e-6, 3e9, 0.35, 1.8e6, shrinkage)
+    sub = ad.Layer("sub", 0.0, 148.0, 2.6e-6, stiffer * 3e9, 0.28)
+    return part, glue, sub
+
+
+def test_bp1_shrinking_adhesive_under_a_stiff_part() -> None:
+    """A thin adhesive layer bonded between a stiff part and a stiff substrate, free shrinkage s:
+    away from its edge it is in uniaxial strain (R-S1), so the part sinks by s t (1 + ν)/(1 − ν);
+    the free edge relaxes a band about t wide (area share 2t/a), the stroke converges to the
+    limit with t/a."""
+    t, s = 0.01, 0.01
+    expected = -s * t * 1.35 / 0.65
+    errors = []
+    for ratio in (25, 50, 100):
+        a = ratio * t
+        layers = list(_bonded_layers(a, t, s, 1000.0))
+        r = np.linspace(0.0, a, 11)
+        sol = ad.solve(layers, r, np.zeros_like(r), 1.0, 10 * a, spot_mm=a, radii=[a, a, math.inf])
+        error = sol.stroke_mm / expected - 1
+        assert abs(error) < t / a  # measured 0.31 t/a
+        assert sol.residual_rms_mm < 1e-3 * abs(expected)  # the stiff part stays flat
+        assert sol.top_radius_mm == a and sol.stroke_phase_deg is None
+        errors.append(error)
+    assert errors[0] / errors[2] == pytest.approx(4.0, rel=0.1)  # first order in t/a
+
+
+def test_bp2_uniform_temperature_change_with_one_expansion() -> None:
+    """Part, adhesive and substrate of one α (E, ν differ), a uniform ΔT, the bottom sliding: the
+    assembly expands free of stress, u = α ΔT (r, z − z_bottom) – a linear field the FE space holds,
+    so exact to rounding. The stroke over the substrate's top is α ΔT (h + t)."""
+    alpha, change, domain = 5e-6, 20.0, 5.0
+    part = ad.Layer("part", 0.3, 1.1, alpha, 80e9, 0.2)
+    glue = ad.Layer("glue", 0.01, 0.2, alpha, 3e9, 0.35)
+    sub = ad.Layer("sub", 0.0, 148.0, alpha, 130e9, 0.28)
+    r = np.linspace(0.0, 0.5, 11)
+    sol = ad.solve(
+        [part, glue, sub],
+        r,
+        np.zeros_like(r),
+        1.0,
+        domain,
+        spot_mm=0.5,
+        radii=[0.5, 0.6, math.inf],  # the adhesive wider than the part
+        temperature_change_k=change,
+        sliding_bottom=True,
+    )
+    scale = alpha * change * domain
+    assert sol.stroke_mm == pytest.approx(scale, rel=1e-9)
+    assert sol.residual_rms_mm < 1e-9 * scale and sol.residual_peak_mm < 1e-9 * scale
+    depth = np.where(sol.r_mm <= 0.5, 0.0, np.where(sol.r_mm <= 0.6, 0.3, 0.31))
+    assert np.abs(sol.uz_mm - alpha * change * (domain - depth)).max() < 1e-9 * scale
+    substrate_edge = sol.interfaces_mm[-1][-1]
+    assert sol.stroke_mm - substrate_edge == pytest.approx(alpha * change * 0.31, rel=1e-9)
+    assert np.isnan(sol.interfaces_mm[0][-1]) and np.isnan(sol.interfaces_mm[1][-1])
+
+
+def test_bp3_a_part_as_wide_as_the_domain_is_the_layered_stack() -> None:
+    """Part and adhesive reaching to the side of the domain are the layered stack of
+    `hpfem.thermoelastic` (the same boundary value problem on another mesh): heated by a spot,
+    the adhesive shrinking."""
+    part = ad.Layer("part", 0.05, 1.1, 7e-6, 80e9, 0.2)
+    glue = ad.Layer("glue", 0.01, 0.2, 60e-6, 3e9, 0.35, 1.8e6, 0.002)
+    r = np.linspace(0.0, 0.15, 151)
+    e = ad.gaussian(0.01, 0.05, r)
+    domain = 2.0
+    stack = ad.solve([part, glue, SI], r, e, 0.65, domain, spot_mm=0.075)
+    bonded = ad.solve(
+        [part, glue, SI], r, e, 0.65, domain, spot_mm=0.075, radii=[domain, domain, math.inf]
+    )
+    assert bonded.absorbed_w == pytest.approx(stack.absorbed_w, rel=1e-4)
+    assert bonded.temperature_k[0] == pytest.approx(stack.temperature_k[0], rel=1e-3)
+    for k in range(3):  # the interfaces' centres, against the largest displacement
+        scale = np.abs(stack.interfaces_mm).max()
+        assert abs(bonded.interfaces_mm[k][0] - stack.interfaces_mm[k][0]) < 1e-3 * scale
+
+
+def _bonded_block(**params: Any) -> Node:
+    from rtt_fusion.graph.hpfem_thermoelastic import BONDED_TYPE
+
+    return Node("b", BONDED_TYPE.type_id, params={"points": 21, **params})
+
+
+def _evaluate_bonded(node: Node, socket: str, shared: dict[str, Any] | None = None) -> Any:
+    from rtt_fusion.graph.hpfem_thermoelastic import bonded_part
+
+    g = Graph()
+    g.add(node)
+    return bonded_part(Context(g, shared={} if shared is None else shared), node, socket, {})
+
+
+def test_block_bonded_part_heated() -> None:
+    shared: dict[str, Any] = {}
+    node = _bonded_block()  # a glass part 0.5 mm × 0.3 mm on 10 µm epoxy on silicon, 10 mW
+    height = _evaluate_bonded(node, "height", shared)
+    residual = _evaluate_bonded(node, "residual", shared)
+    motion = _evaluate_bonded(node, "motion", shared)
+    report = _evaluate_bonded(node, "report", shared)
+    assert isinstance(height, HeightMap) and np.isfinite(height.heights).all()
+    assert isinstance(residual, HeightMap)
+    assert np.isnan(residual.heights[0, 0]) and np.isfinite(residual.heights[10, 10])
+    assert motion["stroke_nm"] > 0 and motion["tilt_rad"] == [0.0, 0.0]  # the heated part rises
+    assert height.heights[10, 10] * 1e6 > motion["stroke_nm"] > 0  # the centre bulges most
+    assert motion["stroke_nm"] == report["stroke_nm"]
+    assert report["absorbed_power_w"] == pytest.approx(0.65 * 0.01, rel=1e-3)
+    assert [layer["radius_mm"] for layer in report["layers"]] == [0.5, 0.5, None]
+    profile = _evaluate_bonded(node, "profile", shared)
+    assert [c.name for c in profile.curves][-1] == "residual on the top (nm)"
+    assert len(shared["hpfem_bonded_part"]) == 1
+
+
+def test_block_bonded_part_temperature_change() -> None:
+    """The block with one α everywhere and a uniform ΔT: the stroke over the substrate is
+    α ΔT (h + t), whatever the domain (BP2 through the block)."""
+    alpha = {"expansion": 5e-6}
+    params = {
+        "part": dict(GLASS_PART, **alpha),
+        "adhesive": dict(EPOXY_LAYER, **alpha),
+        "substrate": dict(SILICON, **alpha),
+        "spot_power": 0.0,
+        "temperature_change": -40.0,
+    }
+    motion = _evaluate_bonded(_bonded_block(**params), "motion")
+    expected = 5e-6 * -40.0 * (0.3 + 0.01) * 1e6  # nm
+    assert motion["stroke_over_substrate_nm"] == pytest.approx(expected, rel=1e-9)
+    assert abs(motion["residual_rms_nm"]) < 1e-9 * abs(expected)
+
+
+@modulated
+def test_block_bonded_part_modulated() -> None:
+    shared: dict[str, Any] = {}
+    node = _bonded_block(frequency=10.0)
+    motion = _evaluate_bonded(node, "motion", shared)
+    phase = _evaluate_bonded(node, "height_phase", shared)
+    assert motion["stroke_nm"] > 0 and 0 < motion["stroke_phase_deg"] < 180
+    assert "10 Hz" in phase.title and np.isfinite(phase.image.values).all()
+
+
+def test_block_bonded_part_errors() -> None:
+    for params, match in (
+        ({"part": dict(GLASS_PART, radius=0.0)}, "radius and height"),
+        ({"adhesive": dict(EPOXY_LAYER, thickness=-0.01)}, "thickness"),
+        ({"adhesive": dict(EPOXY_LAYER, shrinkage=0.01), "frequency": 10.0}, "static"),
+        ({"temperature_change": 5.0, "frequency": 10.0}, "static"),
+        ({"support": "glued"}, "support"),
+        ({"part": dict(GLASS_PART, refractive_index=1.5)}, "transparent"),
+    ):
+        with pytest.raises(ExecutionError, match=match):
+            _evaluate_bonded(_bonded_block(**params), "height")

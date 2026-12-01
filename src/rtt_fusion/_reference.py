@@ -44,6 +44,9 @@ NEEDS: dict[str, str] = {
     "data.occupancy": "bindoptix (reads the `raytatouille-result` file)",
     "data.response_map": "bindoptix (reads the `raytatouille-result` file)",
     "display.beam": "nothing; fields on its input: fieldtracing",
+    "material.curing": "nothing (numpy); evaluator in `rtt_fusion.graph.curing` (form model "
+    "#178 S2: dose E t → conversion p = p_max (1 − exp(−(D − D₀)/D_c)) → shrinkage s = s_max "
+    "p/p_max; output `shrinkage` fits the input `shrinkage` of `hpfem.thermoelastic`)",
     "optics.ideal_imaging": "fieldtracing (point-source sampling of the image spectrum); "
     "evaluator in `rtt_fusion.graph.ideal_imaging`",
     "emitter.response_map": "bindoptix (builds its EmitterResponseTable); physics in "
@@ -63,6 +66,11 @@ NEEDS: dict[str, str] = {
     "`adapters.hpfem_thermoelastic` (steady or modulated, axisymmetric; input `heating` an "
     "irradiance Image or a Gaussian spot; input `shrinkage` an Image of the top layer's s; "
     "`interfaces` a list of HeightMap, `optical_path` Δ(OPL) of the transparent layers)",
+    "hpfem.bonded_part": "hpfem ≥ 0.7 (boundary heat flux, axisymmetric heat conduction; "
+    "≥ 0.8 for modulated heating); evaluator in `rtt_fusion.graph.hpfem_thermoelastic`, adapter "
+    "`adapters.hpfem_thermoelastic` (`radii`: a cylindrical part on an adhesive layer on the "
+    "substrate, axisymmetric; loads heating, shrinkage, uniform temperature change; `motion` the "
+    "stroke and residual of the part's top)",
     "hpfem.grating": "hpfem (builds its Jones table from the job, 2 FEM solves per node); "
     "evaluator in `rtt_fusion.graph.hpfem_grating`; H or S arrive as rays (fieldtracing for "
     "the conversion)",

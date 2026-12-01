@@ -55,14 +55,17 @@ The detector block's `half_size` ([hu, hv] mm) overrides the detector aperture a
 
 from __future__ import annotations
 
+import functools
 import json
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from typing import Any
 
 import numpy as np
 
-from rtt_fusion.graph import ray_paths, surface_height
+from rtt_fusion.graph import ray_paths, surface_height, thermoreflectance
 from rtt_fusion.graph.execute import Context, Evaluator, ExecutionError
 from rtt_fusion.graph.field import (
     FieldBundle,
@@ -85,7 +88,7 @@ from rtt_fusion.graph.optics import hexapolar
 from rtt_fusion.graph.planner import link_key
 from rtt_fusion.graph.pose import angles_xyz, offset_of, rotation_xyz
 from rtt_fusion.graph.spectrum import SpectrumBundle, field_to_spectrum, spectrum_image
-from rtt_fusion.graph.validate import node_sockets
+from rtt_fusion.graph.validate import SURFACE_INPUTS, node_sockets
 
 
 def _passed(rec: Any) -> Any:
@@ -95,11 +98,106 @@ def _passed(rec: Any) -> Any:
     return (np.asarray(rec.count) == rec.slots) & (np.asarray(rec.lost_at) == -1)
 
 
+# ------------------------------------------------------------- several sources (#176)
+
+#: key in `shared` naming the system an evaluation computes: the `rtt_source` of a further
+#: source (`importer.add_raytatouille`); absent for the first system, so a model with one source
+#: computes exactly as before
+ACTIVE = "rtt_active_source"
+
+
+def _active(ctx: Context) -> str | None:
+    value = ctx.shared.get(ACTIVE)
+    return None if value is None else str(value)
+
+
+def _graph_sources(ctx: Context) -> tuple[dict[str, str | None], dict[str, str | None]]:
+    """The system of every branch (by name) and every block (by id without the copy suffix):
+    `importer.node_sources`; all None without a marked block (one source)."""
+    from rtt_fusion.graph.importer import SOURCE_PARAM, node_sources
+
+    nodes = [n for n in ctx.graph.nodes.values() if "@" not in n.id]
+    branches = [
+        (str(b["name"]), [tuple(x) for x in b.get("steps", [])])
+        for b in ctx.graph.meta.get("branches", [])
+    ]
+    if not any(SOURCE_PARAM in n.params for n in nodes):
+        return {name: None for name, _ in branches}, {n.id: None for n in nodes}
+    by_node = node_sources(nodes, branches)
+    by_branch = {name: by_node.get(str(steps[0][0])) for name, steps in branches if steps}
+    return by_branch, by_node
+
+
+def _source_of(ctx: Context, node: Node) -> str | None:
+    """The system a block belongs to: its `rtt_source`, else that of the branches through it."""
+    mark = node.params.get("rtt_source")
+    if mark is not None:
+        return str(mark)
+    return _graph_sources(ctx)[1].get(_base_id(node.id))
+
+
+def _mine(ctx: Context, node: Node) -> bool:
+    """Whether a block belongs to the system the present evaluation computes."""
+    return _source_of(ctx, node) == _active(ctx)
+
+
+def _paths(ctx: Context) -> dict[str, list[str]]:
+    """`graph.meta["paths"]` of the branches of the present system (all with one source)."""
+    paths: dict[str, list[str]] = ctx.graph.meta.get("paths", {})
+    by_branch, _ = _graph_sources(ctx)
+    active = _active(ctx)
+    return {name: blocks for name, blocks in paths.items() if by_branch.get(name) == active}
+
+
+def _skey(ctx: Context, name: str) -> str:
+    """The `shared` key of a cache of the present system: surface ids and element locations
+    repeat between systems, so each system has its own caches (the first one the old keys)."""
+    active = _active(ctx)
+    return name if active is None else f"{name}:{active}"
+
+
+def _coherence_source(ctx: Context) -> str:
+    """The source of the coherence groups of the present system: "source" for the first (the
+    keys as before), the source's id for a further one – light of two sources never interferes."""
+    active = _active(ctx)
+    return "source" if active is None else active
+
+
+@contextmanager
+def _in_system(ctx: Context, node: Node) -> Iterator[None]:
+    """For the time of an evaluation the system of `node` is the present one (evaluations nest:
+    the previous one comes back)."""
+    had, previous = ACTIVE in ctx.shared, ctx.shared.get(ACTIVE)
+    source = _source_of(ctx, node)
+    if source is None:
+        ctx.shared.pop(ACTIVE, None)
+    else:
+        ctx.shared[ACTIVE] = source
+    try:
+        yield
+    finally:
+        if had:
+            ctx.shared[ACTIVE] = previous
+        else:
+            ctx.shared.pop(ACTIVE, None)
+
+
+def _of_its_system(fn: Evaluator) -> Evaluator:
+    """An evaluator that computes in the system of its block (`_in_system`)."""
+
+    @functools.wraps(fn)
+    def run(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) -> Any:
+        with _in_system(ctx, node):
+            return fn(ctx, node, socket, inputs)
+
+    return run
+
+
 def _foreign_surfaces(ctx: Context, node: Node) -> list[str]:
     """The Raytatouille surfaces a block of another kind replaced (a grating as the sample): the
     events its place takes in the paths of the system (`_events_of_blocks`, before any offset)."""
     found: list[str] = []
-    paths = ctx.graph.meta.get("paths", {})
+    paths = _paths(ctx)
     d = _base_json(ctx)
     for name, blocks in paths.items():
         if node.id not in blocks or not any(p.get("name") == name for p in d.get("paths", [])):
@@ -130,9 +228,9 @@ def _offsets(ctx: Context) -> dict[str, list[float]]:
     depend on where it stands, the light's path to it and back does. A block an actuator carries
     (`keep_pose`) is placed by the stage and moves nothing here."""
     out: dict[str, list[float]] = {}
-    on_paths = {b for blocks in ctx.graph.meta.get("paths", {}).values() for b in blocks}
+    on_paths = {b for blocks in _paths(ctx).values() for b in blocks}
     for n in ctx.graph.nodes.values():
-        if n.muted:
+        if n.muted or not _mine(ctx, n):
             continue
         own = n.type_id.startswith("rtt.")
         drive = float(n.params.get("drive", 0.0) or 0.0)
@@ -181,6 +279,10 @@ def _base_json(ctx: Context) -> dict[str, Any]:
     if generated is not None:
         return json.loads(generated)  # type: ignore[no-any-return]
     system = ctx.shared.get("system")
+    if _active(ctx) is not None:
+        raise ExecutionError(
+            "exec.no_system", f"the blocks of source {_active(ctx)} carry no Raytatouille system"
+        )
     if system is None:
         raise ExecutionError("exec.no_system", "the executor needs shared['system'] (rt.System)")
     d: dict[str, Any] = json.loads(system.to_json())
@@ -188,8 +290,8 @@ def _base_json(ctx: Context) -> dict[str, Any]:
 
 
 def _generated(ctx: Context) -> str | None:
-    """The generated system as JSON text, made once per graph state (the blocks' data and the
-    branches) and kept in shared."""
+    """The generated system of the present source as JSON text, made once per graph state (the
+    blocks' data and the branches) and kept in shared."""
     from rtt_fusion.graph.importer import system_from_graph
 
     fingerprint = json.dumps(
@@ -208,15 +310,16 @@ def _generated(ctx: Context) -> str | None:
         + [ctx.graph.meta.get("branches")],
         sort_keys=True,
     )
-    cached = ctx.shared.get("generated_system")
+    name = _skey(ctx, "generated_system")
+    cached = ctx.shared.get(name)
     if cached is not None and cached[0] == fingerprint:
         return cached[1]  # type: ignore[no-any-return]
     try:
-        d = system_from_graph(ctx.graph)
+        d = system_from_graph(ctx.graph, _active(ctx))
     except ValueError as e:
         raise ExecutionError("exec.system", str(e)) from e
     text = None if d is None else json.dumps(d)
-    ctx.shared["generated_system"] = (fingerprint, text)
+    ctx.shared[name] = (fingerprint, text)
     return text
 
 
@@ -225,7 +328,7 @@ def _normal_in_parent(ctx: Context, node: Node) -> Any:
     normal from the layout, the parent frame from three probe translations (cached)."""
     import raytatouille as rt
 
-    cache = ctx.shared.setdefault("drive_normals", {})
+    cache = ctx.shared.setdefault(_skey(ctx, "drive_normals"), {})
     surfaces = _block_surfaces(ctx, node)
     if not surfaces:
         raise ExecutionError("exec.param", "drive: the block has no surface", node.id)
@@ -275,8 +378,8 @@ def _heights(ctx: Context) -> list[tuple[str, dict[str, Any], str]]:
     out: list[tuple[str, dict[str, Any], str]] = []
     base: dict[str, Any] | None = None
     for n in ctx.graph.nodes.values():
-        if not n.type_id.startswith("rtt.") or n.muted or "@" in n.id:
-            continue
+        if not n.type_id.startswith("rtt.") or n.muted or "@" in n.id or not _mine(ctx, n):
+            continue  # only the blocks of the system being computed (#176)
         links = ctx.graph.links_to(n.id, "height")
         if not links:
             continue
@@ -295,7 +398,7 @@ def _heights(ctx: Context) -> list[tuple[str, dict[str, Any], str]]:
         outside = str(n.params.get("height_outside", "zero") or "zero")
         heights = np.asarray(value.heights, dtype=float)
         fp = surface_height.fingerprint(heights, value.extent, offset, outside)
-        cache = ctx.shared.setdefault("height_terms", {})
+        cache = ctx.shared.setdefault(_skey(ctx, "height_terms"), {})
         key = (surfaces[0], fp)
         if key not in cache:
             base = base if base is not None else _base_json(ctx)
@@ -316,14 +419,51 @@ def _heights(ctx: Context) -> list[tuple[str, dict[str, Any], str]]:
     return out
 
 
+def _reflectances(ctx: Context) -> dict[str, thermoreflectance.Thermoreflectance]:
+    """The thermoreflectance of every Raytatouille block of the present system (#176) whose input
+    `temperature` is linked and whose `thermoreflectance` C_TR is not 0 (#177), by surface id:
+    the temperature map, evaluated through the executor, placed like a height map
+    (`height_offset`). It changes no geometry, so the compiled systems stay; the executor's key
+    holds the map (`validate.node_through`)."""
+    out: dict[str, thermoreflectance.Thermoreflectance] = {}
+    for n in ctx.graph.nodes.values():
+        if not n.type_id.startswith("rtt.") or n.muted or "@" in n.id or not _mine(ctx, n):
+            continue
+        links = ctx.graph.links_to(n.id, "temperature")
+        coefficient = float(n.params.get("thermoreflectance", 0.0) or 0.0)
+        if not links or coefficient == 0.0:
+            continue
+        if ctx.evaluate is None:
+            raise ExecutionError(
+                "exec.input", "temperature: a temperature map needs the executor", n.id
+            )
+        value = ctx.evaluate(*links[0].source)
+        value = value[0] if isinstance(value, list) and value else value
+        if not hasattr(value, "values") or not hasattr(value, "extent"):
+            raise ExecutionError("exec.input", "temperature: connect a temperature map", n.id)
+        surfaces = [str(s) for s in n.params.get("surfaces", [])]
+        if len(surfaces) != 1:
+            raise ExecutionError(
+                "exec.param",
+                "temperature: the block needs exactly one surface for a temperature map",
+                n.id,
+            )
+        offset = tuple(float(v) for v in (n.params.get("height_offset") or [0.0, 0.0])[:2])
+        try:
+            out[surfaces[0]] = thermoreflectance.placed(value, coefficient, (offset[0], offset[1]))
+        except thermoreflectance.ReflectanceError as e:
+            raise ExecutionError("exec.param", f"temperature: {e}", n.id) from e
+    return out
+
+
 def _rigid(ctx: Context) -> dict[str, list[float]]:
     """Pose offsets of blocks (six values in the block's local frame) by the location of the
     block's node in the model tree; a block that replaced a Raytatouille block moves the element
     that holds the surfaces it replaced."""
     out: dict[str, list[float]] = {}
-    on_paths = {b for blocks in ctx.graph.meta.get("paths", {}).values() for b in blocks}
+    on_paths = {b for blocks in _paths(ctx).values() for b in blocks}
     for n in ctx.graph.nodes.values():
-        if n.muted or "@" in n.id:
+        if n.muted or "@" in n.id or not _mine(ctx, n):
             continue
         own = n.type_id.startswith("rtt.")
         if not own and (n.id not in on_paths or n.params.get("keep_pose")):
@@ -389,7 +529,12 @@ def _apply_rigid(d: dict[str, Any], location: str, offset: list[float], ctx: Con
         if node is None:
             raise ExecutionError("exec.pose", f"no node {location!r} in the system")
     owner = next(
-        (n for n in ctx.graph.nodes.values() if n.params.get("location") == location), None
+        (
+            n
+            for n in ctx.graph.nodes.values()
+            if n.params.get("location") == location and _mine(ctx, n)
+        ),
+        None,
     )
     held: set[str] = set()
 
@@ -480,7 +625,7 @@ def _compiled(ctx: Context) -> Any:
     generated = _generated(ctx)
     if generated is not None:  # S2: compiled from the system the workflow makes, per state
         key = f"{hash(generated)}|{_variation(ctx)}"
-        cache = ctx.shared.setdefault("compiled_generated", {})
+        cache = ctx.shared.setdefault(_skey(ctx, "compiled_generated"), {})
         if key not in cache:
             system = rt.System.from_json(json.dumps(_system_json(ctx)))
             cache[key] = _compile(system, ctx.shared.get("materials", rt.MaterialLibrary()))
@@ -496,7 +641,7 @@ def _compiled(ctx: Context) -> Any:
             )
         return ctx.shared["compiled"]
     key = _variation(ctx)
-    cache = ctx.shared.setdefault("compiled_by_offsets", {})
+    cache = ctx.shared.setdefault(_skey(ctx, "compiled_by_offsets"), {})
     if key not in cache:
         system = rt.System.from_json(json.dumps(_system_json(ctx)))
         cache[key] = _compile(system, ctx.shared.get("materials", rt.MaterialLibrary()))
@@ -663,17 +808,15 @@ def _edge_refined(
     return _start_rays(ctx, compiled, path, rings, field, wavelength, (both[:, 0], both[:, 1]))
 
 
+@_of_its_system
 def detector(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) -> Any:
+    """The image of a Raytatouille detector: the light of its own source (#176)."""
     import raytatouille as rt
 
     if _nodewise(ctx):
         return _detector_nodes(ctx, node, inputs)
     compiled = _compiled(ctx)
-    paths = [
-        name
-        for name, blocks in ctx.graph.meta.get("paths", {}).items()
-        if blocks and blocks[-1] == node.id
-    ]
+    paths = [name for name, blocks in _paths(ctx).items() if blocks and blocks[-1] == node.id]
     muted = {n.id for n in ctx.graph.nodes.values() if n.muted}
     rings = int(ctx.shared.get("rings", 30))
     layouts = list(rt.layout.surfaces(compiled))  # in the order of the surface indices
@@ -752,8 +895,9 @@ def _polarised(ctx: Context) -> bool:
     """True if a path of the system runs through a block of another kind (a replaced sample):
     its light goes as two input polarisations (keys 0 and 1, with the polarisation ray tracing),
     and so must that of the pure paths, or the arms would not interfere (#170)."""
-    cached = ctx.shared.get("polarised_paths")
-    paths = ctx.graph.meta.get("paths", {})
+    name = _skey(ctx, "polarised_paths")
+    cached = ctx.shared.get(name)
+    paths = _paths(ctx)
     key = json.dumps(paths, sort_keys=True)
     if cached is not None and cached[0] == key:
         return bool(cached[1])
@@ -762,7 +906,7 @@ def _polarised(ctx: Context) -> bool:
         for blocks in paths.values()
         for b in blocks
     )
-    ctx.shared["polarised_paths"] = (key, value)
+    ctx.shared[name] = (key, value)
     return value
 
 
@@ -801,6 +945,7 @@ def _path_light(
     apod = np.exp(-np.sum(pupil * pupil, axis=1) / waist**2) if waist > 0 else np.ones(len(pupil))
     apod = _weighted(apod, group_weight)
     polarised = not fields_wanted and _polarised(ctx)
+    reflectance = _reflectances(ctx)
     _, rec = rt.trace.trace(
         compiled,
         rays,
@@ -810,10 +955,26 @@ def _path_light(
         polarization=fields_wanted or polarised,
     )
     if polarised:
-        return _polarised_rays(ctx, node, compiled, layouts, rec, pupil, apod, path, field, wl), []
+        return (
+            _polarised_rays(
+                ctx, node, compiled, layouts, rec, pupil, apod, path, field, wl, reflectance
+            ),
+            [],
+        )
     if fields_wanted:
         try:
-            return [], _fields(rec, pupil, compiled, layouts, path, field, wl, apod)
+            return [], _fields(
+                rec,
+                pupil,
+                compiled,
+                layouts,
+                path,
+                field,
+                wl,
+                apod,
+                _coherence_source(ctx),
+                reflectance,
+            )
         except FieldError as e:
             raise ExecutionError("exec.field", f"path {path}: {e}", node.id) from e
     count = np.asarray(rec.count)
@@ -824,13 +985,15 @@ def _path_light(
         _dark(ctx, node, path, field, wl)
     rows = np.arange(len(idx))
     weight = np.asarray(rec.weight)[rows, last]
+    # thermoreflectance (#177): √(1 + C_TR ΔT) per reflection at a heated surface
+    gain = thermoreflectance.amplitude_factor(reflectance, rec, rows, layouts, rec.slots - 1)
     bundle = RayBundle(
-        key=CoherenceKey("source", field, wl, 0),
+        key=CoherenceKey(_coherence_source(ctx), field, wl, 0),
         wavelength_um=float(compiled.wavelengths_um[wl]),
         position=np.asarray(rec.position)[rows, last],
         direction=np.asarray(rec.direction)[rows, last],
         opl=np.asarray(rec.opl)[rows, last] + _start_opl(rec, rows, _object_index(compiled, wl)),
-        amplitude=(np.sqrt(np.clip(weight, 0.0, None)) * apod[idx]).astype(complex),
+        amplitude=(np.sqrt(np.clip(weight, 0.0, None)) * apod[idx] * gain).astype(complex),
         source_xy=pupil[idx],
         alive=reached,
         path=(path,),
@@ -849,6 +1012,7 @@ def _polarised_rays(
     path: str,
     field: int,
     wl: int,
+    reflectance: dict[str, thermoreflectance.Thermoreflectance] | None = None,
 ) -> list[RayBundle]:
     """The rays of a pure path at the detector as two input polarisations (keys 0 and 1, the
     frame of `_input_polarisations`), each with half the power and its polarisation ray-tracing
@@ -869,16 +1033,17 @@ def _polarised_rays(
     norm = 0.5 * np.sum(np.abs(p_t) ** 2, axis=(1, 2))
     weight = np.asarray(rec.weight)[rows, last]
     s = np.where(norm > 0, weight / np.where(norm > 0, norm, 1.0), 0.0)
+    gain = thermoreflectance.amplitude_factor(reflectance or {}, rec, rows, layouts, last)
     x, y = _input_polarisations(direction[rows, 0].mean(axis=0))
     base = RayBundle(
-        key=CoherenceKey("source", field, wl, 0),
+        key=CoherenceKey(_coherence_source(ctx), field, wl, 0),
         wavelength_um=float(compiled.wavelengths_um[wl]),
         position=np.asarray(rec.position)[rows, last],
         direction=k_last,
         opl=np.asarray(rec.opl)[rows, last] + _start_opl(rec, rows, _object_index(compiled, wl)),
-        amplitude=(np.sqrt(np.clip(s / 2.0, 0.0, None)) * np.asarray(apod)[idx[rows]]).astype(
-            complex
-        ),
+        amplitude=(
+            np.sqrt(np.clip(s / 2.0, 0.0, None)) * np.asarray(apod)[idx[rows]] * gain
+        ).astype(complex),
         source_xy=np.asarray(pupil)[idx[rows]],
         alive=np.ones(len(rows), dtype=bool),
         path=(path,),
@@ -888,7 +1053,9 @@ def _polarised_rays(
         ),
     )
     return [
-        base.evolve(key=CoherenceKey("source", field, wl, p), jones=jones.astype(complex))
+        base.evolve(
+            key=CoherenceKey(_coherence_source(ctx), field, wl, p), jones=jones.astype(complex)
+        )
         for p, jones in enumerate((x, y))
     ]
 
@@ -1096,7 +1263,7 @@ def _split_path(
         raise ExecutionError(
             "exec.split", f"path {path!r}: the block {block.id} needs light before and after it"
         )
-    cache = ctx.shared.setdefault("split_systems", {})
+    cache = ctx.shared.setdefault(_skey(ctx, "split_systems"), {})
     split_key = f"{path}|{_variation(ctx)}"
     if split_key not in cache:
         d["paths"] = [
@@ -1153,10 +1320,12 @@ def _split_path(
     norm = 0.5 * np.sum(np.abs(p_t) ** 2, axis=(1, 2))
     weight = np.asarray(rec_a.weight)[rows, last]
     s_a = np.where(norm > 0, weight / np.where(norm > 0, norm, 1.0), 0.0)
+    reflectance = _reflectances(ctx)
+    s_a = s_a * thermoreflectance.amplitude_factor(reflectance, rec_a, rows, layouts, last) ** 2
     x, y = _input_polarisations(direction_a[rows, 0].mean(axis=0))
     frame = _carried_frame(np.stack([x, y]), direction_a, rows, pupil, idx, last, rec_a, layouts)
     base = RayBundle(
-        key=CoherenceKey("source", field, wl, 0),
+        key=CoherenceKey(_coherence_source(ctx), field, wl, 0),
         wavelength_um=float(compiled.wavelengths_um[wl]),
         position=np.asarray(rec_a.position)[rows, last],
         direction=k_a,
@@ -1188,10 +1357,10 @@ def _split_path(
     out: list[Any] = []
     for p, jones in enumerate((x, y)):
         incident = base.evolve(
-            key=CoherenceKey("source", field, wl, p), jones=jones.astype(complex)
+            key=CoherenceKey(_coherence_source(ctx), field, wl, p), jones=jones.astype(complex)
         )
         for b in evaluator(ctx, placed, out_name, {in_name: [incident]}):
-            out += _trace_on(ctx, compiled, layouts, path, b, wl, field, fields_wanted)
+            out += _trace_on(ctx, compiled, layouts, path, b, wl, field, fields_wanted, reflectance)
     return out
 
 
@@ -1204,9 +1373,12 @@ def _trace_on(
     wl: int,
     field: int,
     fields_wanted: bool,
+    reflectance: dict[str, thermoreflectance.Thermoreflectance] | None = None,
 ) -> list[Any]:
     """Part B: trace a bundle that a block sent on, and combine OPL, field and polarisation."""
-    return _trace_run(compiled, layouts, f"{path}#B", b, wl, field, fields_wanted)
+    return _trace_run(
+        compiled, layouts, f"{path}#B", b, wl, field, fields_wanted, reflectance=reflectance
+    )
 
 
 def _trace_run(
@@ -1220,6 +1392,7 @@ def _trace_run(
     first: bool = False,
     keep_all: bool = False,
     owner: str | None = None,
+    reflectance: dict[str, thermoreflectance.Thermoreflectance] | None = None,
 ) -> list[Any]:
     """Traces a bundle along the events of the path `run` of `compiled`, starting where the rays
     are, and combines OPL, field and polarisation (the field a·prt·jones goes on as a scalar
@@ -1228,7 +1401,8 @@ def _trace_run(
     the medium there is taken from the first segment. `keep_all` (rays): the bundle keeps every
     ray of `b`, the ones lost on the way marked dead – the image triangulates over the source grid
     and must not bridge the gaps (as along a whole path). `owner`: the block the trace is for –
-    while ray paths are recorded for drawing (`ray_paths`), the trace is noted with it."""
+    while ray paths are recorded for drawing (`ray_paths`), the trace is noted with it.
+    `reflectance`: the thermoreflecting surfaces (#177), √(1 + C_TR ΔT) per reflection at them."""
     import raytatouille as rt
 
     alive = np.flatnonzero(np.asarray(b.alive) & (np.abs(np.asarray(b.amplitude)) > 0))
@@ -1304,7 +1478,11 @@ def _trace_run(
         if b.jones is not None
         else np.array([1.0, 0.0, 0.0], dtype=complex)
     )
-    scale = np.asarray(b.amplitude)[src] * np.sqrt(np.clip(s_b, 0.0, None))
+    scale = (
+        np.asarray(b.amplitude)[src]
+        * np.sqrt(np.clip(s_b, 0.0, None))
+        * thermoreflectance.amplitude_factor(reflectance or {}, rec, rows, layouts, slot)
+    )
     f = scale[:, None] * np.einsum("nij,j->ni", prt_total, jones)
     c = _scalar_along(f)
     safe = np.where(np.abs(c) > 1e-300, c, 1.0)
@@ -1471,8 +1649,12 @@ def _fields(
     field: int,
     wl: int,
     apod: Any,
+    source: str = "source",
+    reflectance: dict[str, thermoreflectance.Thermoreflectance] | None = None,
 ) -> list[FieldBundle]:
-    """Fields right after the last surface before the detector, one per input polarisation."""
+    """Fields right after the last surface before the detector, one per input polarisation;
+    `source`: the source of their coherence groups (`_coherence_source`); `reflectance`: the
+    thermoreflecting surfaces (#177)."""
     idx = np.asarray(rec.ray_indices)
     reached = _passed(rec)
     if reached.sum() < 6 or rec.slots < 3:
@@ -1487,17 +1669,18 @@ def _fields(
     norm = 0.5 * np.sum(np.abs(p_t) ** 2, axis=(1, 2))
     weight = np.asarray(rec.weight)[rows, port]
     s = np.where(norm > 0, weight / np.where(norm > 0, norm, 1.0), 0.0)
+    gain = thermoreflectance.amplitude_factor(reflectance or {}, rec, rows, layouts, port)
     # two orthogonal input polarisations transverse to the start direction (unpolarised source)
     x, y = _input_polarisations(k_in.mean(axis=0))
     base = RayBundle(
-        key=CoherenceKey("source", field, wl, 0),
+        key=CoherenceKey(source, field, wl, 0),
         wavelength_um=float(compiled.wavelengths_um[wl]),
         position=np.asarray(rec.position)[rows, port],
         direction=k_out,
         opl=np.asarray(rec.opl)[rows, port] + _start_opl(rec, rows, _object_index(compiled, wl)),
-        amplitude=(np.sqrt(np.clip(s / 2.0, 0.0, None)) * np.asarray(apod)[idx[rows]]).astype(
-            complex
-        ),
+        amplitude=(
+            np.sqrt(np.clip(s / 2.0, 0.0, None)) * np.asarray(apod)[idx[rows]] * gain
+        ).astype(complex),
         source_xy=np.asarray(pupil)[idx[rows]],
         alive=np.ones(len(rows), dtype=bool),
         path=(path,),
@@ -1510,7 +1693,7 @@ def _fields(
     )
     out = []
     for p, jones in enumerate((x, y)):
-        bundle = base.evolve(key=CoherenceKey("source", field, wl, p), jones=jones.astype(complex))
+        bundle = base.evolve(key=CoherenceKey(source, field, wl, p), jones=jones.astype(complex))
         out += rays_to_fields(bundle)
     return out
 
@@ -1525,12 +1708,13 @@ def _nodewise(ctx: Context) -> bool:
     if mode in ("nodes", "paths"):
         return mode == "nodes"
     system = ctx.shared.get("system")
-    names = ctx.shared.get("system_path_names")
+    key = _skey(ctx, "system_path_names")
+    names = ctx.shared.get(key)
     stamp = (id(system), _generated(ctx))
     if names is None or names[0] != stamp:
         names = (stamp, {str(p.get("name")) for p in _base_json(ctx).get("paths", [])})
-        ctx.shared["system_path_names"] = names
-    return any(b not in names[1] for b in ctx.graph.meta.get("paths", {}))
+        ctx.shared[key] = names
+    return any(b not in names[1] for b in _paths(ctx))
 
 
 def _base_id(node_id: str) -> str:
@@ -1553,7 +1737,7 @@ def _runs(
     (block, "<port in>><port out>|<channel>")."""
     import raytatouille as rt
 
-    cache = ctx.shared.setdefault("run_systems", {})
+    cache = ctx.shared.setdefault(_skey(ctx, "run_systems"), {})
     key = _variation(ctx)
     if key in cache:
         return cache[key]  # type: ignore[no-any-return]
@@ -1562,14 +1746,15 @@ def _runs(
     by_place: dict[tuple[str, int], str] = {}
     by_port: dict[tuple[str, str], str] = {}
     extra = []
-    meta_paths = ctx.graph.meta.get("paths", {})
-    # the blocks owning each surface (paths the model has no branch for are grouped by them)
-    owner = {
-        str(sid): n.id
+    meta_paths = _paths(ctx)
+    # the blocks of this system owning each surface (paths the model has no branch for are
+    # grouped by them)
+    mine = [
+        n
         for n in ctx.graph.nodes.values()
-        if n.type_id.startswith("rtt.") and "@" not in n.id
-        for sid in n.params.get("surfaces", [])
-    }
+        if n.type_id.startswith("rtt.") and "@" not in n.id and _mine(ctx, n)
+    ]
+    owner = {str(sid): n.id for n in mine for sid in n.params.get("surfaces", [])}
     for p in d.get("paths", []):
         name = str(p.get("name"))
         if name not in meta_paths:
@@ -1617,9 +1802,7 @@ def _runs(
             by_place[(name, i)] = run
     # the traversals the blocks hold themselves (S2: the workflow is the truth): a branch
     # through a block passes by its data, whatever path of the system there is
-    for n in ctx.graph.nodes.values():
-        if not n.type_id.startswith("rtt.") or "@" in n.id:
-            continue
+    for n in mine:
         for key, events in (n.params.get("runs") or {}).items():
             if not events:
                 continue
@@ -1632,6 +1815,8 @@ def _runs(
     # ghosts (R27): a step "ghost:s1,s2,…" reflects at the named surfaces of a section
     events_of: dict[str, Any] = {str(e["name"]): e["events"] for e in extra}
     for b in ctx.graph.meta.get("branches", []):
+        if b["name"] not in meta_paths:
+            continue  # a branch of another system
         steps = [s for s in b["steps"] if s[1] is not None]
         blocks = meta_paths.get(b["name"], [])
         for i, step in enumerate(steps):
@@ -1800,7 +1985,7 @@ def _place_foreign(ctx: Context) -> None:
     d = _system_json(ctx)
     compiled = _compiled(ctx)
     by_id = {L.id: L for L in rt.layout.surfaces(compiled)}
-    for name, blocks in ctx.graph.meta.get("paths", {}).items():
+    for name, blocks in _paths(ctx).items():
         foreign = [
             k
             for k, b in enumerate(blocks)
@@ -1830,6 +2015,7 @@ def _aim_path(ctx: Context, first_block: str) -> str | None:
     return str(paths[0].get("name")) if len(paths) == 1 else None
 
 
+@_of_its_system
 def _source_nodes(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) -> Any:
     """Start bundles of every branch leaving through `socket`: two input polarisations
     (unpolarised source) per field point and wavelength, aimed along a system path. Places the
@@ -1846,7 +2032,7 @@ def _source_nodes(ctx: Context, node: Node, socket: str, inputs: dict[str, Any])
     waist = float(ctx.shared.get("gaussian_waist", 0.0) or 0.0)
     weights = _group_weights(ctx, compiled)
     out: list[RayBundle] = []
-    for name, blocks in ctx.graph.meta.get("paths", {}).items():
+    for name, blocks in _paths(ctx).items():
         if not blocks or socket != f"to_{_base_id(blocks[0])}":
             continue
         if muted & set(blocks):
@@ -1888,7 +2074,7 @@ def _source_nodes(ctx: Context, node: Node, socket: str, inputs: dict[str, Any])
                 x, y = _input_polarisations(direction.mean(axis=0))
                 n = len(pupil)
                 base = RayBundle(
-                    key=CoherenceKey("source", field, wl, 0),
+                    key=CoherenceKey(_coherence_source(ctx), field, wl, 0),
                     wavelength_um=float(compiled.wavelengths_um[wl]),
                     position=position,
                     direction=direction,
@@ -1908,19 +2094,24 @@ def _source_nodes(ctx: Context, node: Node, socket: str, inputs: dict[str, Any])
                 for p, jones in enumerate((x, y)):
                     out.append(
                         base.evolve(
-                            key=CoherenceKey("source", field, wl, p), jones=jones.astype(complex)
+                            key=CoherenceKey(_coherence_source(ctx), field, wl, p),
+                            jones=jones.astype(complex),
                         )
                     )
     return out
 
 
+@_of_its_system
 def _block_nodes(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) -> Any:
     """A Raytatouille block passes each arriving bundle along its run in the bundle's branch."""
     if not _nodewise(ctx):
         return []
     compiled, layouts, _, _, _ = _runs(ctx)
+    reflectance = _reflectances(ctx)
     out: list[Any] = []
-    for bundles in inputs.values():
+    for name, bundles in inputs.items():
+        if name in SURFACE_INPUTS:
+            continue  # data on the surface (#173, #177), not light
         for b in bundles or []:
             if not isinstance(b, RayBundle) or b.branch is None:
                 raise ExecutionError(
@@ -1944,6 +2135,7 @@ def _block_nodes(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) 
                 first=b.branch[1] < 0,
                 keep_all=True,
                 owner=node.id,
+                reflectance=reflectance,
             ):
                 traced = traced.evolve(branch=(b.branch[0], i), path=(*b.path, node.id))
                 if fields_next:
@@ -1957,6 +2149,7 @@ def _detector_nodes(ctx: Context, node: Node, inputs: dict[str, Any]) -> Any:
     fields after the last surface and propagates them (H); spectra (S, converted on the link)
     are summed on the pixels."""
     compiled, layouts, _, _, _ = _runs(ctx)
+    reflectance = _reflectances(ctx)
     planned = _input_representation(ctx, node)
     fields_wanted = planned in ("H", "S")
     if not fields_wanted and any(
@@ -1995,6 +2188,7 @@ def _detector_nodes(ctx: Context, node: Node, inputs: dict[str, Any]) -> Any:
                 True,
                 first=b.branch[1] < 0,
                 keep_all=True,
+                reflectance=reflectance,
             )
         fields_wanted = _near_focus(ctx, node, compiled, probe)
     bundles: list[RayBundle] = []
@@ -2022,6 +2216,7 @@ def _detector_nodes(ctx: Context, node: Node, inputs: dict[str, Any]) -> Any:
                 first=b.branch[1] < 0,
                 keep_all=True,
                 owner=node.id,
+                reflectance=reflectance,
             )
             if fields_wanted:
                 fields += traced
@@ -2052,11 +2247,13 @@ def foreign_blocks(ctx: Context, node: Node) -> list[str]:
     """The blocks of other types a detector evaluates itself (R19b: a grating as the sample on one
     of its paths, through `ctx.evaluators`). A provider of the `rtt.*` blocks alone cannot do
     that; the engine then computes the detector in its own process (CAD ADR 0010)."""
-    if _nodewise(ctx):  # node-wise the executor evaluates every block itself
-        return []
+    with _in_system(ctx, node):
+        if _nodewise(ctx):  # node-wise the executor evaluates every block itself
+            return []
+        paths = _paths(ctx)
     muted = {n.id for n in ctx.graph.nodes.values() if n.muted}
     out: list[str] = []
-    for blocks in ctx.graph.meta.get("paths", {}).values():
+    for blocks in paths.values():
         if not blocks or blocks[-1] != node.id or muted & set(blocks):
             continue
         out += [

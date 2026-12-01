@@ -17,6 +17,11 @@ Verbindlich für alle Ports und Adapter; sie sind die von Raytatouille (`docs/ar
   einfachen Durchgang durch die durchsichtigen Schichten in mm, > 0 ein längerer Weg (ohne die
   Verschiebung ihrer Oberseite). Modulierte Heizung: Amplitude und Phasenverzögerung arg θ in Grad
   (T = T̄ + Re(θ e^(−iωt)), positiv: die Antwort folgt der Heizung später).
+- Härtung (`material.curing`): Bestrahlungsstärke am Eingang in W/mm² wie jedes Bild, Dosen und
+  Dosisparameter in mJ/cm² (die Einheit der Datenblätter; 1 J/mm² = 10⁵ mJ/cm²), Referenz-
+  Bestrahlungsstärke in mW/cm². Umsatz p und linearer freier Schrumpf s dimensionslos (Bilder mit
+  `unit` „1“), s > 0 schrumpft wie in `hpfem.thermoelastic`; ein Volumenschrumpf S_V gilt als
+  3 s (kleine Dehnungen).
 - Gefügtes Bauteil (`hpfem.bonded_part`): `height` ist u_z der von oben sichtbaren Fläche (Oberseite
   des Bauteils, daneben die der Klebschicht und des Substrats; Verschiebungen, nicht die Stufe der
   Geometrie), zum Licht positiv. Hub = mittlere u_z über die Oberseite des Bauteils (> 0: das

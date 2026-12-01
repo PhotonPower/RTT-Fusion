@@ -598,3 +598,38 @@ Einfallswinkel, NA, Polarisation und Wellenlänge, keine Thermoreflexion durchsi
 (dn/dT, #175); bei modulierter Heizung wirkt die Amplitude der Karte statisch. Offen aus der
 Abnahme des Issues: die Kette mit dem Referenzfall Epoxid auf Aluminium (hp-FEM-Lauf, auf dem
 Server).
+
+## CU1–CU6: Härtungsmodell `material.curing` (#178, Stufe S2)
+
+Formmodell vom Härtungslicht zum Schrumpf (Quellen cure-first-order, lewoczko2017,
+bogetti-gillespie), punktweise auf dem Raster des Bildes der Bestrahlungsstärke E (W/mm², negative
+Werte als 0):
+
+- Dosis D = E t in mJ/cm² (1 W/mm² · 1 s = 1 J/mm² = 10³ mJ/10⁻² cm² = 10⁵ mJ/cm²); mit dem
+  Intensitätsexponenten a die wirksame Dosis D = E_ref (E/E_ref)^a t (a = 1, Vorgabe: reziprok);
+- Umsatz: Kinetik erster Ordnung im verbleibenden Umsatz, dp/dt = k (p_max − p), mit einer Rate
+  proportional zur Bestrahlungsstärke, k = E/D_c; Beginn, sobald die Schwellendosis D₀ erreicht
+  ist (etwa ein verbrauchter Inhibitor). Bei konstantem E integriert: p = p_max (1 − e^(−k (t −
+  t₀))), t₀ = D₀/E, also p = p_max (1 − e^(−(D − D₀)/D_c)) für D > D₀, sonst 0 – nur die Dosis
+  zählt. Mit k = (E_ref/D_c)(E/E_ref)^a dasselbe mit der wirksamen Dosis;
+- linearer freier Schrumpf linear im Umsatz: s = s_max p/p_max, s_max der Schrumpf am Ende der
+  Härtung (p = p_max); als Volumenschrumpf S_V angegeben s_max = S_V/3 (kleine Dehnungen: die
+  Eigendehnung −s I ändert das Volumen um −3 s).
+
+Grenzen: keine Abschwächung in der Tiefe (die ganze Schicht erhält die Dosis der Oberfläche), keine
+Sauerstoffinhibierung (außer als gleichmäßige Schwelle), keine Nachhärtung im Dunkeln, p_max
+unabhängig von Intensität und Temperatur, keine Wärme von Licht und Reaktion, kein Übergang
+flüssig → fest: Der vom flüssigen Zustand an gezählte Schrumpf wirkt in einem linear-elastischen
+Festkörper; Verschiebungen sind brauchbar, Spannungen überschätzt. Ohne Stoffdaten des Harzes sind
+D_c, D₀, p_max und s_max Platzhalter. Sollwerte: die geschlossene Form, im Test unabhängig vom
+Block ausgewertet (skalares `math.exp` je Pixel, Einheiten aus mW/W und mm²/cm²). Test:
+`test_curing.py`.
+
+| Fall | Größe | Sollwert | Ergebnis |
+| --- | --- | --- | --- |
+| CU1 | gleiche Dosis 300 mJ/cm² bei 10, 100 und 1000 mW/cm² (D_c 150, D₀ 20 mJ/cm², p_max 0,8, s_max 1,2 %) | gleicher Umsatz und Schrumpf; geschlossene Form | 1e-12 |
+| CU2 | Intensitätsexponent a = 0,5, E_ref 100 mW/cm² | wirksame Dosis E_ref (E/E_ref)^a t; bei gleichem E t härtet das schwache Licht mehr; bei E = E_ref wie reziprok | 1e-12 |
+| CU3 | Karte 6 × 9 (Gauß-Fleck bis 200 mW/cm², eine Ecke dunkel), 2 s; Volumenschrumpf 3 s_max | p und s je Pixel nach der geschlossenen Form, die Karte kreuzt die Schwelle; Raster, Einheit „1“ und Hinweis des Eingangs übernommen; Bericht: Dosis min/Mittel/max, Anteil unter der Schwelle, Belichtung bis 0,95 p_max am Maximum (D₀ + D_c ln 20)/E | 1e-12 |
+| CU4 | Grenzen: E = 0, t = 0, D = D₀, D = 10⁴ D_c, negatives E; Fehler | 0; 0; 0; p_max und s_max; 0; abgewiesen: Bild mit Einheit, nicht endlich, D_c = 0, p_max außerhalb (0, 1], t oder D₀ < 0, unbekannte Schrumpfart, a = 0, E_ref = 0 bei a ≠ 1 | exakt bzw. 1e-12 |
+| CU5 | Quelle → `optics.detector` → `material.curing` → `display.image` | Umsatz der gleichmäßigen Bestrahlungsstärke 150 mW/cm², Einheit „1“ | 1e-6 |
+| CU6 | `shrinkage` → Eingang `shrinkage` von `hpfem.thermoelastic` (Harzfilm 10 µm auf Si, Gebiet 1 mm), Executor | wie der Parameter `shrinkage` der obersten Schicht mit s aus der geschlossenen Form (s = 1,014 %); R-S1: −s d (1 + ν)/(1 − ν) | 7e-15 (Toleranz 1e-9); −211,6 nm gegen −210,7 nm, 4,5e-3 (1,2e-2, wie TE1) |

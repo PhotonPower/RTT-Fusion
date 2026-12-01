@@ -36,6 +36,9 @@ Reference cases (independent of the adapter):
 - BP2 one α everywhere, a uniform ΔT, the bottom sliding: free expansion without stress,
   u = α ΔT (r, z − z_bottom) – linear, so the FE space holds it exactly.
 - BP3 part and adhesive as wide as the domain are the layered stack (the same problem).
+- BP4 the input `shrinkage` of the bonded part is the adhesive's profile: a uniform map equals
+  the adhesive's parameter; linear elasticity: the strokes of a disc and of its complement add up
+  to the stroke of the whole map (superposition).
 
 Needs hp-FEM with the boundary heat flux and the axisymmetric heat conduction (skips otherwise).
 """
@@ -612,12 +615,18 @@ def _bonded_block(**params: Any) -> Node:
     return Node("b", BONDED_TYPE.type_id, params={"points": 21, **params})
 
 
-def _evaluate_bonded(node: Node, socket: str, shared: dict[str, Any] | None = None) -> Any:
+def _evaluate_bonded(
+    node: Node,
+    socket: str,
+    shared: dict[str, Any] | None = None,
+    inputs: dict[str, Any] | None = None,
+) -> Any:
     from rtt_fusion.graph.hpfem_thermoelastic import bonded_part
 
     g = Graph()
     g.add(node)
-    return bonded_part(Context(g, shared={} if shared is None else shared), node, socket, {})
+    ctx = Context(g, shared={} if shared is None else shared)
+    return bonded_part(ctx, node, socket, inputs or {})
 
 
 def test_block_bonded_part_heated() -> None:
@@ -678,3 +687,57 @@ def test_block_bonded_part_errors() -> None:
     ):
         with pytest.raises(ExecutionError, match=match):
             _evaluate_bonded(_bonded_block(**params), "height")
+
+
+def test_bp4_the_shrinkage_input_of_the_bonded_part() -> None:
+    """BP4: a map of the adhesive's shrinkage (e.g. `material.curing`'s output)."""
+    base = {"spot_power": 0.0, "points": 21}
+    shared: dict[str, Any] = {}
+    s = 0.01
+    by_param = _evaluate_bonded(
+        _bonded_block(**base, adhesive=dict(EPOXY_LAYER, shrinkage=s)), "motion", shared
+    )
+    assert by_param["stroke_nm"] < 0  # the adhesive shrinks, the part sinks
+    ext = (-1.0, 1.0, -1.0, 1.0)
+    flat = Image(np.full((40, 40), s), ext, unit="1")
+
+    def stroke(image: Image) -> float:
+        node = _bonded_block(**base)
+        motion = _evaluate_bonded(node, "motion", shared, {"shrinkage": [image]})
+        return float(motion["stroke_nm"])
+
+    assert stroke(flat) == pytest.approx(by_param["stroke_nm"], rel=1e-9)
+    c = (np.arange(40) + 0.5) * 2.0 / 40 - 1.0
+    uu, vv = np.meshgrid(c, c)
+    disc = np.where(np.hypot(uu, vv) < 0.25, s, 0.0)  # half the part's radius (0.5 mm)
+    inner, outer = stroke(Image(disc, ext)), stroke(Image(s - disc, ext))
+    assert inner + outer == pytest.approx(by_param["stroke_nm"], rel=1e-9)
+    assert inner < 0 and outer < 0 and abs(outer) > abs(inner)  # the larger area moves more
+    for image, match in (
+        (Image(np.full((40, 40), s), ext, unit="DN"), "holds DN"),
+        ("not an image", "image of the adhesive"),
+    ):
+        with pytest.raises(ExecutionError, match=match):
+            _evaluate_bonded(_bonded_block(**base), "height", shared, {"shrinkage": [image]})
+    with pytest.raises(ExecutionError, match="give it a thickness"):
+        _evaluate_bonded(
+            _bonded_block(**base, adhesive=dict(EPOXY_LAYER, thickness=0.0)),
+            "height",
+            shared,
+            {"shrinkage": [flat]},
+        )
+    with pytest.raises(ExecutionError, match="static"):
+        _evaluate_bonded(
+            _bonded_block(**base, frequency=10.0), "height", shared, {"shrinkage": [flat]}
+        )
+
+
+def test_the_shrinkage_input_refuses_a_camera_signal() -> None:
+    film = {"name": "resin", "thickness": 0.01, "conductivity": 0.2, "expansion": 60e-6}
+    film |= {"youngs_modulus": 3e9, "poisson_ratio": 0.35}
+    node = Node(
+        "u", TYPE.type_id, params={"spot_power": 0.0, "points": 21, "stack": [film, SILICON]}
+    )
+    signal = Image(np.full((20, 20), 0.01), (-0.2, 0.2, -0.2, 0.2), unit="e⁻")
+    with pytest.raises(ExecutionError, match="not a dimensionless shrinkage"):
+        _evaluate(node, "height", {"shrinkage": [signal]})

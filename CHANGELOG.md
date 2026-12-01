@@ -4,6 +4,21 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ## [Unreleased]
 
+### Neu
+
+- **Block `hpfem.thermoelastic`** (Konzept #165, Stufe TM1; Linnik-Mikro-Dilatometer): die
+  thermoelastische Verformung einer laserbeheizten Probe mit hp-FEM – stationär, achsensymmetrisch,
+  Schichtstapel (`stack`, das letzte Element das Substrat). Eingang `heating`: die
+  Bestrahlungsstärke des Heizlasers auf der Probe (Image eines Detektors des Heizpfads; ohne ihn ein
+  Gauß-Fleck aus `spot_power`, `spot_radius`), absorbiert als Wärmestrom in die Probe
+  (`absorptance`). Ausgänge: `height` (Verschiebung der Oberfläche zum Licht als Höhenkarte auf dem
+  Raster des Heizbilds), `temperature` (K), `profile` (u_z und ΔT über r), `report`. Adapter
+  `adapters/hpfem_thermoelastic.py` (alle Umrechnungen mm ↔ m, W/mm² ↔ W/m²); braucht hp-FEM mit
+  Randwärmestrom und achsensymmetrischer Wärmeleitung (hp-FEM #257, Vorschläge #166, #167).
+  Referenzfälle: R-T1 Kreisscheibe auf dem Halbraum (Mitte q_s a/κ, auf 0,5 %), R-T2 Steigung von
+  u_z über ln r = −α (1 + ν) P/(2π κ) (auf 1 %), Film aus Substratmaterial ändert nichts, Gauß-Fleck
+  als Bild = als Parameter. Modulierte Heizung, Lunker und 3D folgen mit TM2/TM3.
+
 ## [0.7.1] - 2026-12-01
 
 ### Behoben

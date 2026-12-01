@@ -65,7 +65,7 @@ from typing import Any
 
 import numpy as np
 
-from rtt_fusion.graph import ray_paths
+from rtt_fusion.graph import ray_paths, surface_height
 from rtt_fusion.graph.execute import Context, Evaluator, ExecutionError
 from rtt_fusion.graph.field import (
     FieldBundle,
@@ -366,7 +366,57 @@ def _system_json(ctx: Context) -> dict[str, Any]:
         d = _apply_offsets(d, offsets)
     for location, offset in _rigid(ctx).items():
         _apply_rigid(d, location, offset, ctx)
+    for surface, term, _ in _heights(ctx):
+        surface_height.add_term(d, surface, term)
     return d
+
+
+def _heights(ctx: Context) -> list[tuple[str, dict[str, Any], str]]:
+    """(surface id, grid_sag term, fingerprint) of every Raytatouille block whose input `height`
+    is linked (#173): the map, evaluated through the executor, laid onto the block's surface
+    (`surface_height`). The terms are kept per map and placement."""
+    out: list[tuple[str, dict[str, Any], str]] = []
+    base: dict[str, Any] | None = None
+    for n in ctx.graph.nodes.values():
+        if not n.type_id.startswith("rtt.") or n.muted or "@" in n.id or not _mine(ctx, n):
+            continue  # only the blocks of the system being computed (#176)
+        links = ctx.graph.links_to(n.id, "height")
+        if not links:
+            continue
+        if ctx.evaluate is None:
+            raise ExecutionError("exec.input", "height: a height map needs the executor", n.id)
+        value = ctx.evaluate(*links[0].source)
+        value = value[0] if isinstance(value, list) and value else value
+        if not hasattr(value, "heights") or not hasattr(value, "extent"):
+            raise ExecutionError("exec.input", "height: connect a height map", n.id)
+        surfaces = [str(s) for s in n.params.get("surfaces", [])]
+        if len(surfaces) != 1:
+            raise ExecutionError(
+                "exec.param", "height: the block needs exactly one surface for a height map", n.id
+            )
+        offset = tuple(float(v) for v in (n.params.get("height_offset") or [0.0, 0.0])[:2])
+        outside = str(n.params.get("height_outside", "zero") or "zero")
+        heights = np.asarray(value.heights, dtype=float)
+        fp = surface_height.fingerprint(heights, value.extent, offset, outside)
+        cache = ctx.shared.setdefault(_skey(ctx, "height_terms"), {})
+        key = (surfaces[0], fp)
+        if key not in cache:
+            base = base if base is not None else _base_json(ctx)
+            surface = surface_height.find_surface(base, surfaces[0])
+            if surface is None:
+                raise ExecutionError("exec.param", f"height: no surface {surfaces[0]!r}", n.id)
+            try:
+                cache[key] = surface_height.grid_term(
+                    heights,
+                    tuple(value.extent),
+                    surface_height.aperture_half_widths(surface),
+                    (offset[0], offset[1]),
+                    outside,
+                )
+            except surface_height.HeightError as e:
+                raise ExecutionError("exec.param", f"height: {e}", n.id) from e
+        out.append((surfaces[0], cache[key], fp))
+    return out
 
 
 def _rigid(ctx: Context) -> dict[str, list[float]]:
@@ -422,7 +472,14 @@ def _location_of(d: dict[str, Any], surfaces: list[str], node_id: str) -> str:
 
 def _variation(ctx: Context) -> str:
     """Key of the present geometry changes (offsets, drives, pose offsets) for the caches."""
-    return json.dumps({"offsets": _offsets(ctx), "rigid": _rigid(ctx)}, sort_keys=True)
+    return json.dumps(
+        {
+            "offsets": _offsets(ctx),
+            "rigid": _rigid(ctx),
+            "heights": [[s, fp] for s, _, fp in _heights(ctx)],
+        },
+        sort_keys=True,
+    )
 
 
 def _apply_rigid(d: dict[str, Any], location: str, offset: list[float], ctx: Context) -> None:
@@ -536,7 +593,7 @@ def _compiled(ctx: Context) -> Any:
             system = rt.System.from_json(json.dumps(_system_json(ctx)))
             cache[key] = _compile(system, ctx.shared.get("materials", rt.MaterialLibrary()))
         return cache[key]
-    if not offsets and not _rigid(ctx):
+    if not offsets and not _rigid(ctx) and not _heights(ctx):
         if "compiled" not in ctx.shared:
             if ctx.shared.get("system") is None:
                 raise ExecutionError(

@@ -609,7 +609,7 @@ Generated from the registry by `tools/gen_llm_reference.py`; do not edit by hand
 `python -m rtt_fusion.reference --blocks --live` prints it from the installed registry.
 
 <!-- BEGIN GENERATED: block catalogue (python tools/gen_llm_reference.py) -->
-45 block types. Per type: category and description; needs (optional packages); native = representations the evaluator computes in (the executor converts the rest at its ports); sockets as `name` in|out light:<accepted representations>[@side] or data:<type> (blocks of category source/domain/splitter/detector also get the data input `pose`, type drive); ports as name(in socket→out socket), the names `Model.connect` and branch steps use; through = output ← inputs it depends on; `param name type = default [unit] range of options – description`.
+46 block types. Per type: category and description; needs (optional packages); native = representations the evaluator computes in (the executor converts the rest at its ports); sockets as `name` in|out light:<accepted representations>[@side] or data:<type> (blocks of category source/domain/splitter/detector also get the data input `pose`, type drive); ports as name(in socket→out socket), the names `Model.connect` and branch steps use; through = output ← inputs it depends on; `param name type = default [unit] range of options – description`.
 
 ### analysis.camera_image
 analysis: Irradiance image of a detector with many rays.
@@ -618,6 +618,25 @@ analysis: Irradiance image of a detector with many rays.
 - ports: in(in→·)
 - param `rays` integer = 200000 range 1000… – rays per field and wavelength
 - param `pixels` integer = 512 range 16…8192
+
+### analysis.camera_noise
+analysis: Camera signal with shot, dark, read and quantisation noise and saturation (linear model of EMVA 1288) from an irradiance image; a detection limit.
+- needs: nothing (numpy); evaluator in `rtt_fusion.graph.camera` (linear camera model of EMVA 1288: shot, dark, read and quantisation noise, saturation); native: – (data block, no light)
+- sockets: `irradiance` in data:result; `image` out data:result; `sigma` out data:result; `report` out data:result
+- param `exposure_s` number = 0.001 [s] range 0… – exposure time
+- param `wavelength_um` number = 0.55 [µm] range 1e-06… – photon energy h c/λ (the image keeps no wavelength)
+- param `pixel_mm` numbers = [] [mm] – pixel size [p] or [pu, pv]; empty: the pixel of the image grid
+- param `quantum_efficiency` number = 0.6 range 0…1 – total quantum efficiency η (fill factor included)
+- param `full_well_e` number = 10000.0 [e⁻] range 1… – full-well capacity: the charge is clipped there
+- param `read_noise_e` number = 5.0 [e⁻ rms] range 0… – read noise σ_r (normal)
+- param `dark_current_e_s` number = 10.0 [e⁻/s] range 0… – dark current μ_I (Poisson, like the light)
+- param `unit` choice = "electrons" of electrons|DN
+- param `bits` integer = 12 range 1…32 – bit depth
+- param `electrons_per_dn` number = 0.0 [e⁻/DN] range 0… – 1/K; 0: the full well fills the ADC range above the offset
+- param `offset_dn` number = 0.0 [DN] range 0… – dark offset; a few σ_d/K keep the noise at zero light above 0 DN
+- param `frames` integer = 1 range 1…100000 – independent frames averaged
+- param `noise` choice = "sample" of sample|expectation – sample: one realisation from the seed; expectation: no random numbers
+- param `seed` integer = 0 range 0… – seed of the realisation
 
 ### bindoptix.signal
 analysis: Detected photon rate per receptor, spot, time and detector region (BindOptiX signal model from F, M, Q, B).
@@ -835,15 +854,16 @@ splitter: Periodic sample computed by hp-FEM (finite elements): diffraction orde
 - param `grating_vector` point = [1.0, 0.0, 0.0] – local x (the job's x), ⟂ lines
 
 ### hpfem.thermoelastic
-data: Thermoelastic deformation of a laser-heated sample (hp-FEM, axisymmetric, steady).
-- needs: hpfem ≥ 0.7 (boundary heat flux, axisymmetric heat conduction); evaluator in `rtt_fusion.graph.hpfem_thermoelastic`, adapter `adapters.hpfem_thermoelastic` (steady, axisymmetric; input `heating` an irradiance Image or a Gaussian spot); native: – (data block, no light)
-- sockets: `heating` in data:result; `height` out data:height_map; `temperature` out data:result; `profile` out data:result; `report` out data:result
-- param `stack` data = […] (see `registry.get(...).params`) – layers from the top down: name, thickness (mm; 0 for the substrate, the last one), conductivity (W/(m K)), expansion (1/K), youngs_modulus (Pa), poisson_ratio
+data: Thermoelastic deformation of a laser-heated sample (hp-FEM, axisymmetric, steady or modulated; layers may shrink).
+- needs: hpfem ≥ 0.7 (boundary heat flux, axisymmetric heat conduction; ≥ 0.8 for modulated heating); evaluator in `rtt_fusion.graph.hpfem_thermoelastic`, adapter `adapters.hpfem_thermoelastic` (steady or modulated, axisymmetric; input `heating` an irradiance Image or a Gaussian spot; input `shrinkage` an Image of the top layer's s; `interfaces` a list of HeightMap, `optical_path` Δ(OPL) of the transparent layers); native: – (data block, no light)
+- sockets: `heating` in data:result; `shrinkage` in data:result; `height` out data:height_map; `temperature` out data:result; `profile` out data:result; `height_phase` out data:result; `temperature_phase` out data:result; `interfaces` out data:result; `interfaces_phase` out data:result; `optical_path` out data:height_map; `optical_path_phase` out data:result; `report` out data:result
+- param `stack` data = […] (see `registry.get(...).params`) – layers from the top down: name, thickness (mm; 0 for the substrate, the last one), conductivity (W/(m K)), expansion (1/K), youngs_modulus (Pa), poisson_ratio, heat_capacity (ρc, J/(m³ K); for modulated heating), shrinkage (linear free shrinkage s, eigenstrain −s I; > 0 shrinks; steady only; default 0), refractive_index (n of a transparent layer; the leading layers, not the substrate) and thermo_optic (dn/dT, 1/K)
 - param `absorptance` number = 0.65 range 0…1 – share of the heating irradiance the surface absorbs (1 − R)
 - param `spot_power` number = 0.01 [W] range 0… – power of a Gaussian heating spot (without a heating input)
 - param `spot_radius` number = 0.05 [mm] range 1e-06… – 1/e² radius of the Gaussian heating spot (without a heating input)
-- param `frequency` number = 0.0 [Hz] range 0… – modulation of the heating; 0: steady (stage TM1 – modulated with TM2)
+- param `frequency` number = 0.0 [Hz] range 0… – modulation of the heating; 0: steady; > 0: amplitudes and phase lags (every layer needs heat_capacity ρc)
 - param `domain_radius` number = 0.0 [mm] range 0… – radius and depth of the computed domain (heat sink there); 0: 100 × the spot
+- param `defects` data = [] – voids: [{depth, height, radius} in mm] – one cylinder on the axis below the spot (depth: of its top below the surface); empty: none
 - param `order` integer = 3 range 1…8 – polynomial order
 - param `cells_per_spot` integer = 12 range 2…200 – cells across the heated spot (the mesh grows outside)
 - param `points` integer = 101 range 3…2001 – grid of the outputs without a heating input (points per edge)
@@ -1017,12 +1037,14 @@ detector: Detector / camera: amplitudes within, intensities across coherence gro
 ### rtt.mirror
 domain: Mirror (one surface, reflecting).
 - needs: raytatouille; evaluators in `rtt_fusion.graph.backend_rtt.EVALUATORS`, not in `workflow.registry()` (section 2.9); native: R
-- sockets: `in` in light:GHRS; `out` out light:GHRS; `drive` in data:drive; + dynamic (per node, from the import or `unroll`)
+- sockets: `in` in light:GHRS; `out` out light:GHRS; `drive` in data:drive; `height` in data:height_map; + dynamic (per node, from the import or `unroll`)
 - ports: front(in→out)
 - through: out ← in
 - param `surface` text = ""
 - param `offset` point = [0.0, 0.0, 0.0] [mm] – shift of the elements of the block (Raytatouille backend)
 - param `drive` number = 0.0 [mm] – shift along the surface normal (set by a phase shifter's drive)
+- param `height_offset` point = [0.0, 0.0] [mm] – where the centre of a height map at the input height lies on the surface (local x, y)
+- param `height_outside` choice = "zero" of zero|edge – the height beyond the map: 0 or the value at its edge
 
 ### rtt.part.detector
 detector: Raytatouille detector (a new element).

@@ -26,6 +26,83 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
   1,3e−3) und als Heizbild von `hpfem.thermoelastic` wie der Gauß-Fleck aus den Parametern (auf
   1,2 %), Gitter als Probe im zweiten System.
 
+## [0.9.0] - 2026-12-01
+
+### Neu
+
+- **Block `analysis.camera_noise`** (#174): das Kamerasignal mit Rauschen aus einem Bild der
+  Bestrahlungsstärke, damit ein Workflow eine Nachweisgrenze liefert und nicht nur den
+  systematischen Fehler. Lineares Kameramodell nach EMVA Standard 1288 (Release 4.0 Linear):
+  Photonen μ_p = A E t λ/(h c) je Pixel (A aus dem Raster des Bildes oder `pixel_mm`, λ als
+  Parameter – das Bild trägt keine Wellenlänge), Elektronen η μ_p plus Dunkelsignal, Schrot- und
+  Dunkelstromrauschen Poisson-verteilt, Abschneiden an der Sättigungskapazität, Ausleserauschen
+  normalverteilt, wahlweise Digitalwerte (Offset, e⁻ je DN, Bittiefe, Rundung, ADC-Bereich) und
+  Mittelung über `frames` Bilder. Abgeschnittene Pixel stehen im `note`. Eingang `irradiance`,
+  Ausgänge `image` (e⁻ oder DN), `sigma` (Standardabweichung je Pixel aus dem Modell) und `report`
+  (mittleres Signal, SNR, Sättigungsanteil, absolute Empfindlichkeitsschwelle μ_p.min bei SNR = 1
+  und die Bestrahlungsstärke dazu). `noise` = `sample` zieht eine Realisierung aus `seed` und
+  einem Hash des Eingangsbilds (jede Stellung eines Sweeps zieht unabhängig und reproduzierbar),
+  `expectation` gibt den Erwartungswert ohne Zufall. `imaging.Image` hat dafür das Feld `unit`
+  (leer: W/mm²), `display.image` zeigt es an, `meta.replicates` behält es im Mittel. Tests CN1–CN9:
+  Mittelwert und Varianz gegen das Modell (Toleranz fünf Standardfehler), Photonentransferkurve
+  mit Steigung 1, Mittelung, Sättigung, Dunkelbild, Determinismus, Erwartungswert,
+  Nachweisgrenze (Gl. 26), Kette Quelle → Detektor → Rauschen → Anzeige.
+
+- **Eingang `height` am Spiegel** (#173): Eine Höhenkarte – die Verformung aus
+  `hpfem.thermoelastic` oder eine gemessene Topografie – liegt auf der Fläche eines `rtt.mirror`
+  (zusätzlicher `grid_sag`-Term; eine vorhandene Form bleibt). Damit rechnet die Kette Heizung →
+  Verformung → Interferogramm in einem Workflow. Lage in den lokalen Flächenkoordinaten
+  (`height_offset`), Höhen zum Licht (Sag = −h, `docs/konventionen.md`); das Raster deckt die ganze
+  Öffnung (dahinter 0 oder der Randwert, `height_outside`; Strahlen jenseits eines Rasters gingen
+  verloren), höchstens 1025 Knoten je Achse; Karten mit Lücken (NaN) werden abgelehnt. Die
+  Höhenkarte geht in den Schlüssel der Caches ein und wird je Sweep einmal ausgewertet. Tests: eine
+  gleichmäßige Höhe h = der um h zum Licht verschobene Spiegel (Michelson, auf 1e-6); eine
+  Sinus-Höhe verschiebt die Phase des Interferogramms (vier Phasenschritte) um 2 k h (auf 5 %);
+  ohne Verbindung unverändert.
+
+- **Durchsichtige Schichten in `hpfem.thermoelastic`** (#175, Stufe L1): je Schicht des `stack`
+  die Brechzahl `refractive_index` und `thermo_optic` (dn/dT, 1/K); durchsichtig sind die
+  obersten Schichten mit Brechzahl, das Substrat bleibt undurchsichtig. Neue Ausgänge:
+  `interfaces` – u_z jeder Grenzfläche (Oberseite jeder Schicht, zuletzt die des Substrats) als
+  Liste von `HeightMap`, die erste ist `height` – und `optical_path` – die Änderung des einfachen
+  optischen Wegs durch die durchsichtigen Schichten, Δ(OPL) = ∫ [(dn/dT) ΔT + n ε_zz] dz, als
+  `HeightMap` (mm, > 0 länger; n ε_zz integriert zu n mal der Dickenänderung, ΔT mit Gauß-Legendre
+  längs der Zellkanten). Bei Modulation Amplituden, die Phasen in `interfaces_phase` und
+  `optical_path_phase`; `profile` und der Bericht zeigen Δ(OPL). Vorzeichen in
+  `docs/konventionen.md`. Referenzfälle: R-L1 Harzfilm 5 µm auf Silizium unter einem breiten Fleck
+  bei 1 kHz gegen die 1D-Schichtlösung bei einachsiger Dehnung – Dickenänderung 1,5e-4 (Toleranz
+  3,8e-3: thermischer FE-Fehler und Querdehnung des Substrats), thermooptischer Anteil 7e-5 (2e-3),
+  Δ(OPL) 1,2e-4, Phasen ≤ 0,03° (0,3°); R-L2 schrumpfender durchsichtiger Film: Δ(OPL) = n Δt auf
+  2e-5 (5e-4).
+- **Schrumpf in `hpfem.thermoelastic`** (#178, Stufe S1): je Schicht des `stack` der lineare freie
+  Schrumpf `shrinkage` (s, dimensionslos, Vorgabe 0; s > 0 schrumpft), an hp-FEM als isotrope
+  Eigendehnung −s I (achsensymmetrisch mit Umfangsanteil); er addiert sich im Löser zur thermischen
+  Dehnung. Der neue Eingang `shrinkage` (ein `imaging.Image` von s auf der Probe) gibt der obersten
+  Schicht ein Profil s(r) an Stelle ihres Parameters (Ringmittel um die Achse des Modells). Schrumpf
+  ist statisch: nur mit stationärer Heizung; ohne Heizung (`spot_power` 0) rechnet der Block den
+  Schrumpf allein. Referenzfall R-S1: Harzfilm 10 µm mit s = 1 % auf einem steiferen Substrat,
+  einachsig gedehnt, Oberfläche um s t (1 + ν)/(1 − ν) abgesenkt – auf Silizium 4,5e-3 (Toleranz
+  0,5 E_f/E_s = 1,2e-2, Zug des freien Filmrands), auf einem 1000-mal steiferen Substrat 2,0e-4
+  (Toleranz 5e-4); Schrumpf 0 ändert nichts, Schrumpf und Heizung überlagern sich linear.
+- **Lunker in `hpfem.thermoelastic`** (Konzept #165, Rest von TM2): `defects` – ein zylindrischer
+  Hohlraum auf der Achse (Tiefe seiner Oberkante, Höhe, Radius); seine Zellen fehlen im Netz,
+  seine Wände sind adiabatisch und spannungsfrei. Referenzfälle: ein breiter Lunker unter einer
+  Schicht der Dicke d ist unter einem breiten modulierten Fleck die Platte mit isolierter Rückseite,
+  θ = q coth(σd)/(κσ) (auf 1e-4 bzw. 5e-4, Phase 0,1°); ein Lunker 5 μ tief ändert die Temperatur
+  an der Oberfläche nicht (4e-5). Beispiel: ein Lunker (Radius 50 µm, 20 µm hoch) 20 µm unter einem
+  10-mW-Gauß-Fleck hebt die Mitte stationär von 0,118 auf 0,135 nm, bei 1 kHz die Amplitude von
+  0,046 auf 0,061 nm.
+- **`hpfem.thermoelastic` mit modulierter Heizung** (Konzept #165, Stufe TM2; hp-FEM #168): mit
+  `frequency` > 0 ist die Bestrahlungsstärke die Amplitude einer modulierten Heizung; hp-FEM löst
+  die zeitharmonische Wärmeleitung (komplexe Amplitude), die quasistatische Elastizität nimmt sie
+  als komplexe Temperatur. `height` und `temperature` sind dann Amplituden, die neuen Ausgänge
+  `height_phase` und `temperature_phase` die Phasenverzögerungen (°), `profile` zeigt beide, der
+  Bericht die Diffusionslänge μ = √(2κ/(ρc ω)) je Schicht – die Tiefe, aus der das Signal kommt.
+  Die Schichten brauchen dafür `heat_capacity` (ρc; Silizium als Vorgabe 1,63·10⁶ J/(m³ K)); das
+  Netz löst μ in jeder Schicht auf, das Gebiet reicht 10 μ über den Fleck hinaus. Referenzfälle:
+  R-T3 thermische Welle unter einem breiten Fleck (Amplitude qμ/(κ√2), 45°; auf 1e-3), R-T4 Film
+  auf Substrat gegen die 1D-Schichtlösung (Amplitude 2e-3, Phase 0,2°). Braucht hp-FEM 0.8.
+
 ## [0.8.0] - 2026-12-01
 
 ### Neu

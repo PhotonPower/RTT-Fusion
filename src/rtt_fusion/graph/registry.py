@@ -35,6 +35,31 @@ HEIGHT_INPUT = data_in("height", "height_map", "height")
 #: a temperature map on a block's reflecting surface (#177): the temperature rise of the sample
 #: (`hpfem.thermoelastic`), K; with `thermoreflectance` C_TR it changes the reflectance
 TEMPERATURE_INPUT = data_in("temperature", "temperature_map", "temperature")
+#: the interfaces of a layered sample (#175 L2): a list of height maps, top-down, laid onto the
+#: block's surfaces in their order (`hpfem.thermoelastic.interfaces`); mm, towards the light
+INTERFACES_INPUT = data_in("interfaces", "height_maps", "interfaces")
+#: the change of the single-pass optical path through the transparent layers of a layered sample
+#: by the change of their refractive index (#175 L2, `hpfem.thermoelastic.index_path`), mm; the
+#: change of their thickness is in the interfaces; added once per pass through the layers
+INDEX_PATH_INPUT = data_in("index_path", "height_map", "index path")
+#: where the maps of a block's surface inputs lie on its surfaces, and beyond them
+HEIGHT_PLACEMENT = (
+    ParamSpec(
+        "height_offset",
+        "point",
+        [0.0, 0.0],
+        unit="mm",
+        description="where the centre of a height map at the input height (and of a "
+        "temperature map at the input temperature) lies on the surface (local x, y)",
+    ),
+    ParamSpec(
+        "height_outside",
+        "choice",
+        "zero",
+        options=("zero", "edge"),
+        description="the height beyond the map: 0 or the value at its edge",
+    ),
+)
 
 TWO_SIDED_THROUGH = (("back_out", ("front_in",)), ("front_out", ("back_in",)))
 
@@ -186,11 +211,32 @@ def builtin_registry() -> NodeTypeRegistry:
                     unit="mm",
                     description="shift along the surface normal (set by a phase shifter's drive)",
                 ),
+                ParamSpec(
+                    "height_offset",
+                    "point",
+                    [0.0, 0.0],
+                    unit="mm",
+                    description="where the centres of the maps at the inputs interfaces and "
+                    "index_path lie on the surfaces (local x, y)",
+                ),
+                HEIGHT_PLACEMENT[1],
+                ParamSpec(
+                    "layer_bottom",
+                    "text",
+                    "",
+                    description="layered sample: the surface below the transparent layers, where "
+                    "a pass through them ends or starts (index_path); empty: the second surface",
+                ),
             ),
             TWO_SIDED_THROUGH,
             dynamic_sockets=True,
-            extra_sockets=(data_in("drive", "drive", "drive"),),
-            description="Sequential surfaces of a Raytatouille system (e.g. an objective)",
+            extra_sockets=(
+                data_in("drive", "drive", "drive"),
+                INTERFACES_INPUT,
+                INDEX_PATH_INPUT,
+            ),
+            description="Sequential surfaces of a Raytatouille system (e.g. an objective, or a "
+            "layered sample: interfaces and index path of transparent layers)",
         )
     )
     r.add(
@@ -249,21 +295,7 @@ def builtin_registry() -> NodeTypeRegistry:
                     unit="mm",
                     description="shift along the surface normal (set by a phase shifter's drive)",
                 ),
-                ParamSpec(
-                    "height_offset",
-                    "point",
-                    [0.0, 0.0],
-                    unit="mm",
-                    description="where the centre of a height map at the input height (and of a "
-                    "temperature map at the input temperature) lies on the surface (local x, y)",
-                ),
-                ParamSpec(
-                    "height_outside",
-                    "choice",
-                    "zero",
-                    options=("zero", "edge"),
-                    description="the height beyond the map: 0 or the value at its edge",
-                ),
+                *HEIGHT_PLACEMENT,
                 ParamSpec(
                     "thermoreflectance",
                     "number",

@@ -503,6 +503,7 @@ Dickenänderung Δd = d ε* (1 + ν)/(1 − ν); für ν → 0,5 geht sie gegen 
 | TE2 | Harzfilm 5 µm (κ 0,2, ρc 1,8e6, α 60e-6, ν 0,35, n 1,55, dn/dT 1e-4) auf Silizium, Fleck 8 μ breit, 1 kHz | Mitte: 1D-Welle θ = A e^(−σz) + B e^(σz) im Film, einachsige Dehnung: Δd = α (1 + ν)/(1 − ν) ∫θ dz, Δ(OPL) = [dn/dT + n α (1 + ν)/(1 − ν)] ∫θ dz; Fehlerschranke der Querdehnung des Substrats 2ν (1 + ν_s) α_s \|θ(d)\|/((1 + ν) α \|θ̄\|) = 1,8e-3 | Δd 1,5e-4, thermooptisch 7e-5, Δ(OPL) 1,2e-4 (Toleranz 3,8e-3 bzw. 2e-3); Phase ≤ 0,03° (0,3°) |
 | TE2 | schrumpfender durchsichtiger Film (TE1, steifes Substrat), ohne Heizung | Δ(OPL) = n Δd; Substratoberseite bleibt | 2e-5 (5e-4); 2e-4 von Δd |
 | TE2 | Block: oberste Grenzfläche, Fehler im Stapel | = `height`; Brechzahl am Substrat, durchsichtig unter undurchsichtig, dn/dT ohne n abgewiesen | exakt |
+| TE2 | Brechzahlanteil `index_path` (#175 L2): moduliert (wie oben), ohne Heizung, Block | Betrag von (dn/dT) ∫θ dz; 0; `optical_path` − n (u_oben − u_unten) | 2e-3; exakt 0; 1e-9 |
 
 ## BP1–BP4: gefügtes Bauteil `hpfem.bonded_part` (#179, Stufe B1)
 
@@ -598,6 +599,70 @@ Einfallswinkel, NA, Polarisation und Wellenlänge, keine Thermoreflexion durchsi
 (dn/dT, #175); bei modulierter Heizung wirkt die Amplitude der Karte statisch. Offen aus der
 Abnahme des Issues: die Kette mit dem Referenzfall Epoxid auf Aluminium (hp-FEM-Lauf, auf dem
 Server).
+
+## L2a–L2e: Probe als Schichtsystem (#175, Stufe L2)
+
+Die Probe im Messarm ist ein Raytatouille-Element `lens` mit den Flächen S1 (Oberseite der
+Schicht), S2 (Schicht/Substrat), S3 (Unterseite des Substrats), importiert ein `rtt.section`
+mit den Eingängen `interfaces` (Höhenkarten der Flächen von oben nach unten) und `index_path`
+(Weg durch die Brechzahländerung, einfacher Durchgang); Konvention in `docs/konventionen.md`
+(„Schichtproben“). Die zwei Reflexe sind Pfade des Systems: `top` {S1 reflect} und `layer`
+{S1 refract, S2 reflect, S1 refract}. System: Michelson aus `tests/data/michelson.rtt.json`,
+Testspiegel durch die Probe ersetzt, Medium Vakuum (eine Spiegelverschiebung z verlängert den Arm
+um genau 2 z), Schicht n = 1,5 und d = 0,1 mm auf `CONST:1.2,7.0`. Test:
+`test_layered_sample.py`.
+
+**Zwei Korrelogramme (L2b).** Weißlicht aus diskreten Wellenzahlen k mit der Leistung w_k; der
+Reflex mit der Phase φ(k) gibt beim Verschieben des Referenzspiegels um z den Wechselanteil
+Σ_k w_k |r_ref r| cos(φ(k) − 2 k z). Die Hüllkurve liegt bei stationärer Phase,
+z = φ′(k)/2; für den Schichtreflex φ = 2 k n(k) d, also z = d (n + k dn/dk) = d (n − λ dn/dλ)
+= n_g d (Gruppenindex). Genauer: der Schwerpunkt von |Γ(z)|² mit Γ(z) = Σ_k a_k e^(i(φ_k − 2kz))
+ist das mit a_k² gewichtete Mittel von φ′(k)/2 (Parseval für das Paar z ↔ 2k), a_k ∝ w_k. Sollwert
+also Σ w_k² n_g(k) d / Σ w_k², n_g aus der Sellmeier-Formel von N-BK7 (Quelle schott-nbk7,
+zentrale Differenz). Der Abstand der Oberseite (z = 0) gegen die Phasenbrechzahl n d ist
+(n_g − n) d = 95 nm für d = 4 µm – der Test unterscheidet beide. Raytatouille nimmt die Brechzahl
+eines Katalogglases relativ zu Luft mal n_Luft(λ) ≈ 1 + 2,7e-4; das verschiebt den Abstand um
+1,7 nm (in der Toleranz, nicht im Sollwert).
+
+**Frei dehnbare Platte (L2d, Herleitung).** Eine Schicht der Dicke d und Brechzahl n auf ihrem
+Substrat, gleichmäßig um ΔT erwärmt, seitlich frei: die Wärmedehnung ist verträglich, ε_zz = α ΔT
+(Quelle free-thermal-expansion), die Dicke wächst um Δd = α ΔT d, die Brechzahl um Δn = (dn/dT) ΔT.
+Bei senkrechtem Einfall ist der OPL des Schichtreflexes, bezogen auf den Reflex an der Oberseite
+(der Weg bis zur Oberseite ist beiden gemeinsam), 2 n d; erwärmt 2 (n + Δn)(d + Δd) = 2 n d
++ 2 (n Δd + d Δn) + O(Δ²). Die Änderung ist 2 d (n α + dn/dT) ΔT, je einfachem Durchgang
+d (n α + dn/dT) ΔT – der Ausdruck aus #175. Im Block: die Grenzflächen tragen Δd (Oberseite
++α ΔT d, Unterseite 0), der Eingang `index_path` d Δn. Seitlich behindert (Schicht auf einem
+steifen Substrat) wird α zu α (1 + ν)/(1 − ν) (TE1–TE2), das rechnet `hpfem.thermoelastic`. Der
+Vergleichswert aus Jewell, Askins, Aggarwal (1991) bleibt offen (Volltext nicht eingesehen; dort
+geht es um die Platte in Transmission an Luft).
+
+| Fall | Größe | Sollwert | Ergebnis |
+| --- | --- | --- | --- |
+| L2a | Import | ein `rtt.section` mit [S1, S2, S3]; `interfaces` nimmt nur `height_maps`, `index_path` nur `height_map` | exakt |
+| L2a | gleichmäßige Karten h = λ/8 auf allen drei Flächen; auf S1 allein; [0, h] (S2 allein); Referenz um λ/16 versetzt | Bild wie Probe mit `drive` −h; wie S1 bei −h; wie S2 bei d − h | 1e-8 (gemessen 5,1e-10; 3,2e-11; 0) |
+| L2b | Weißlicht: 13 Wellenlängen, Δk = 250/mm um λ₀ = 0,6 µm, Gewichte exp(−(k − k₀)²/(2σ²)), σ = 800/mm (Hüllkurve 1/e-Halbbreite 0,88 µm); BK7-Schicht d = 4 µm (n d = 6,1 µm) auf Metall; Abtastung ±2 µm in 64-nm-Schritten um beide Reflexe; Hüllkurve als analytisches Signal (FFT), Schwerpunkt von \|Γ\|² | Oberseite bei 0; Abstand n_g d (gewichtetes Mittel, 6,15 µm), nicht n d | 0,2 nm (Toleranz 5 nm); Abstand +2,0 nm (Toleranz 10 nm; davon 1,7 nm n_Luft); gegen n d 95 nm |
+| L2c | gleichmäßiges Δ_n = 3λ/32 an `index_path`; nur Pfad `top`; nur Pfad `layer`; ganze Pfade und knotenweise | `top` bitgleich; `layer` wie der Referenzarm um 2 Δ_n kürzer (Spiegel −Δ_n) | bitgleich; 1e-8 (gemessen 4,6e-10, knotenweise 7,3e-10) |
+| L2c | durchsichtiges Substrat (n = 1,6), Pfad durch S2 bis zur Reflexion an S3 | ein Durchgang hinab, einer hinauf: 2 Δ_n | 1e-8 (gemessen 2,0e-10) |
+| L2c | Felder (H, 1 mm Gauß-Strahl), Pfad `layer` | wie Referenz −Δ_n | 1e-8 (gemessen 2,3e-10) |
+| L2d | frei dehnbare Platte: n 1,5, α 6e-5/K, dn/dT −1e-4/K, ΔT 10 K, d 0,1 mm; Phase am Bildmittelpunkt aus vier Referenzstellungen (λ/8 im Vakuum), je Pfad einzeln | OPL(`layer`) − OPL(`top`) ändert sich um 2 d (n α + dn/dT) ΔT = −20 nm; `top` allein um −2 α ΔT d = −120 nm | 1e-9 mm (gemessen 6e-15 mm); `top` 1e-6 relativ |
+| L2e | Kartenblock im Graphen, nicht verbunden; Nullkarten verbunden | Bild wie ohne | bitgleich; 1e-12 |
+| L2e | zwei Michelson als zwei Quellen (#176), Karten an der Probe des einen bzw. des anderen | Kamera des anderen Systems unverändert, die eigene ändert sich | bitgleich |
+| L2e | vier Karten für drei Flächen; `layer_bottom` = S1 | `exec.param` | ✅ |
+
+Grenzen: Mehrfachreflexe in der Schicht nur, wenn das System dafür Pfade hat (sonst vernachlässigt;
+der nächste Umlauf trägt R_oben · R_unten des ersten, 0,04 R_unten bei n = 1,5); keine
+Airy-Summe für Schichten unter der Kohärenzlänge. Δ_n gilt für senkrechten Durchgang (Fehler
+θ²/2, 2,2e-3 bei NA 0,1 in n = 1,5) und wird am unteren Auftreffpunkt gelesen; Reflexe an
+Grenzflächen zwischen zwei durchsichtigen Schichten bekommen kein Δ_n. Im skalaren Strahlbild
+ganzer Pfade (R ohne ersetzten Block) trägt ein Reflex die Amplitude √Gewicht ohne die Phase des
+Fresnel-Koeffizienten; knotenweise und als Feld (H) trägt die Polarisationsmatrix sie mit
+(gemessen am Bildmittelpunkt, Pfad `layer` allein: 0,1414 ganze Pfade gegen 0,1431 knotenweise –
+die Phase der Reflexion am Metall). Die Lage der Hüllkurven und die Phasenänderungen durch Karten
+bleiben in beiden richtig, die gegenseitige Phase der Reflexe und eines Reflexes gegen den
+Referenzarm nur knotenweise und in H – bei überlappenden Korrelogrammen (Schichten unter der
+Kohärenzlänge) daher knotenweise oder mit Feldern rechnen. Offen aus der Abnahme: die Kette mit dem Referenzfall Epoxid 0,1 mm auf Aluminium (hp-FEM
+→ beide Reflexe, Rückgewinnung der Hebung und Lage des unteren Reflexes; hp-FEM-Lauf auf dem
+Server) und der Vergleich der Platte mit Jewell et al.
 
 ## CU1–CU6: Härtungsmodell `material.curing` (#178, Stufe S2)
 

@@ -201,6 +201,8 @@ class Solution:
     interfaces_phase_deg: FloatArray | None = None  # their phase lags (modulated)
     optical_path_mm: FloatArray | None = None  # Δ(OPL) through the transparent layers (or None)
     optical_path_phase_deg: FloatArray | None = None  # its phase lag (modulated)
+    #: the part of Δ(OPL) by the change of the index alone, Σ (dn/dT) ∫ ΔT dz (#175 L2; or None)
+    index_path_mm: FloatArray | None = None
     #: the top layer's radius (mm; inf: unbounded) and, with a finite one, the motion of its top:
     top_radius_mm: float = math.inf
     stroke_mm: float = math.nan  # mean u_z over the top (modulated: the amplitude)
@@ -670,9 +672,10 @@ def solve(
         if radii is not None and math.isfinite(radii[0])
         else None
     )
-    optical = _optical_path(
+    paths = _optical_path(
         layers, r_nodes, z_nodes, owner, interfaces, temperature_at, int(order), void
     )
+    optical, index = (None, None) if paths is None else paths
 
     def part(x: Any) -> FloatArray:  # steady: the real value; modulated: the amplitude
         out: FloatArray = np.abs(x) if modulated else np.real(x)
@@ -695,6 +698,7 @@ def solve(
         interfaces_phase_deg=lag(interfaces),
         optical_path_mm=None if optical is None else part(optical),
         optical_path_phase_deg=None if optical is None else lag(optical),
+        index_path_mm=None if index is None else part(index),
         **({} if motion is None else _motion_fields(motion, modulated)),
     )
 
@@ -743,9 +747,11 @@ def _optical_path(
     temperature_at: Any,
     order: int,
     void: Defect | None,
-) -> Any:
-    """Δ(OPL) (mm, complex) through the transparent layers on the radii `r_nodes`, or None without
-    any: n (u_z(top) − u_z(bottom)) + (dn/dT) ∫ ΔT dz per layer; NaN where a line crosses the
+) -> tuple[Any, Any] | None:
+    """(Δ(OPL), its index part) (mm, complex) through the transparent layers on the radii
+    `r_nodes`, or None without any: Δ(OPL) = n (u_z(top) − u_z(bottom)) + (dn/dT) ∫ ΔT dz per
+    layer, the index part the second term alone (#175 L2: the first is the change of the
+    thickness, which a layered sample carries in its interfaces); NaN where a line crosses the
     void."""
     count = transparent_layers(layers)
     if count == 0:
@@ -754,6 +760,7 @@ def _optical_path(
     bottom = _layer_tops(layers)[count]  # depth of the transparent layers' bottom
     blocked = [void is not None and r < void.radius_mm and void.depth_mm < bottom for r in r_nodes]
     out = np.zeros(len(r_nodes), dtype=complex)
+    index = np.zeros(len(r_nodes), dtype=complex)
     for k in range(count):
         layer = layers[k]
         out += layer.refractive_index * (interfaces[k] - interfaces[k + 1])
@@ -769,8 +776,10 @@ def _optical_path(
                 for x, w in zip(xi, wi, strict=True)
             )
             out[i] += layer.thermo_optic * integral
+            index[i] += layer.thermo_optic * integral
     out[np.array(blocked)] = complex(math.nan, math.nan)  # no optical path across the void
-    return out
+    index[np.array(blocked)] = complex(math.nan, math.nan)
+    return out, index
 
 
 def on_grid(

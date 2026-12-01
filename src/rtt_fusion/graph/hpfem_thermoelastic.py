@@ -32,6 +32,22 @@ the heating image) gives the top layer a profile s(r) in its place: the azimutha
 axis of the model (the heating spot's centre), beyond the image its outermost ring. A shrinking
 film lowers the surface (u_z < 0). Without a heating (`spot_power` 0) the block computes the
 shrinkage alone.
+
+Transparent layers (#175 L1; polymers, glues, lacquers): a layer of `stack` with
+`refractive_index` n (and `thermo_optic` dn/dT, 1/K) is transparent – the leading layers from the
+top; the substrate stays opaque. Out come
+
+- `interfaces`: u_z of every interface as a list of `HeightMap` (mm, towards the light positive),
+  from the top down: the top of every layer, the first the surface (= `height`), the last the
+  substrate's top,
+- `optical_path`: the change of the single-pass optical path through the transparent layers,
+  Δ(OPL) = ∫ [(dn/dT) ΔT + n ε_zz] dz over their thickness, as a `HeightMap` (mm; > 0: a longer
+  path; ε_zz the total strain along the thickness, thermal and shrinkage) – the path inside the
+  layers only: the shift of their top is `height`. Zero without a transparent layer.
+
+With modulated heating both are amplitudes; `interfaces_phase` (a list of `View`) and
+`optical_path_phase` (a `View`) give their phase lags like `height_phase`. Where a vertical line
+crosses a void they are NaN.
 """
 
 from __future__ import annotations
@@ -73,6 +89,10 @@ TYPE = NodeType(
         data_out("profile", "result", "profile"),
         data_out("height_phase", "result", "height phase"),
         data_out("temperature_phase", "result", "temperature phase"),
+        data_out("interfaces", "result", "interfaces"),
+        data_out("interfaces_phase", "result", "interfaces phase"),
+        data_out("optical_path", "height_map", "optical path"),
+        data_out("optical_path_phase", "result", "optical path phase"),
         data_out("report", "result", "report"),
     ),
     (
@@ -83,7 +103,9 @@ TYPE = NodeType(
             description="layers from the top down: name, thickness (mm; 0 for the substrate, the "
             "last one), conductivity (W/(m K)), expansion (1/K), youngs_modulus (Pa), "
             "poisson_ratio, heat_capacity (ρc, J/(m³ K); for modulated heating), shrinkage "
-            "(linear free shrinkage s, eigenstrain −s I; > 0 shrinks; steady only; default 0)",
+            "(linear free shrinkage s, eigenstrain −s I; > 0 shrinks; steady only; default 0), "
+            "refractive_index (n of a transparent layer; the leading layers, not the substrate) "
+            "and thermo_optic (dn/dT, 1/K)",
         ),
         ParamSpec(
             "absorptance",
@@ -185,6 +207,10 @@ def _layers(node: Node) -> list[ad.Layer]:
         )
     if any(layer.thickness_mm < 0 for layer in layers):
         raise ExecutionError("exec.param", "stack: a negative thickness", node.id)
+    try:
+        ad.transparent_layers(layers)
+    except ValueError as e:
+        raise ExecutionError("exec.param", f"stack: {e}", node.id) from e
     return layers
 
 
@@ -347,9 +373,9 @@ def thermoelastic(ctx: Context, node: Node, socket: str, inputs: dict[str, Any])
             unit="K",
         )
     modulated = sol.uz_phase_deg is not None and sol.temperature_phase_deg is not None
-    if socket in ("height_phase", "temperature_phase"):
-        phase = sol.uz_phase_deg if socket == "height_phase" else sol.temperature_phase_deg
-        what = "displacement" if socket == "height_phase" else "temperature"
+    names = [layer.name or f"layer {k + 1}" for k, layer in enumerate(_layers(node))]
+
+    def phase_view(phase: Any, what: str) -> View:
         values = (
             ad.on_grid(sol.r_mm, phase, u, v, centre)
             if phase is not None
@@ -368,6 +394,39 @@ def thermoelastic(ctx: Context, node: Node, socket: str, inputs: dict[str, Any])
             y_label="y (mm)",
             unit="°",
         )
+
+    if socket == "height_phase":
+        return phase_view(sol.uz_phase_deg, "displacement")
+    if socket == "temperature_phase":
+        return phase_view(sol.temperature_phase_deg, "temperature")
+    if socket == "interfaces":
+        return [
+            HeightMap(
+                ad.on_grid(sol.r_mm, row, u, v, centre),
+                extent,
+                note=f"interface {k + 1}: top of {names[k]}, centre {row[0] * 1e6:.3g} nm",
+            )
+            for k, row in enumerate(sol.interfaces_mm)
+        ]
+    if socket == "interfaces_phase":
+        phases = sol.interfaces_phase_deg
+        return [
+            phase_view(None if phases is None else phases[k], f"top of {names[k]}")
+            for k in range(len(names))
+        ]
+    if socket == "optical_path":
+        if sol.optical_path_mm is None:
+            return HeightMap(
+                np.zeros((len(v), len(u))), extent, note="no transparent layer: Δ(OPL) = 0"
+            )
+        return HeightMap(
+            ad.on_grid(sol.r_mm, sol.optical_path_mm, u, v, centre),
+            extent,
+            note=f"Δ(OPL) single pass through the transparent layers, centre "
+            f"{sol.optical_path_mm[0] * 1e6:.3g} nm",
+        )
+    if socket == "optical_path_phase":
+        return phase_view(sol.optical_path_phase_deg, "optical path")
     if socket == "profile":
         reach = float(np.hypot(extent[1] - extent[0], extent[3] - extent[2]) / 2)
         keep = sol.r_mm <= reach
@@ -376,6 +435,10 @@ def thermoelastic(ctx: Context, node: Node, socket: str, inputs: dict[str, Any])
             Curve("u_z (nm)", r, [float(x) * 1e6 for x in sol.uz_mm[keep]]),
             Curve("ΔT (K)", r, [float(x) for x in sol.temperature_k[keep]]),
         ]
+        if sol.optical_path_mm is not None:
+            curves.append(
+                Curve("Δ(OPL) (nm)", r, [float(x) * 1e6 for x in sol.optical_path_mm[keep]])
+            )
         if sol.uz_phase_deg is not None and sol.temperature_phase_deg is not None:
             curves += [
                 Curve("phase u_z (°)", r, [float(x) for x in sol.uz_phase_deg[keep]]),
@@ -400,6 +463,10 @@ def thermoelastic(ctx: Context, node: Node, socket: str, inputs: dict[str, Any])
             "void": dict(_void(node).__dict__) if _void(node) is not None else None,
             "centre_phase_deg": (
                 float(sol.uz_phase_deg[0]) if sol.uz_phase_deg is not None else 0.0
+            ),
+            "interfaces_centre_nm": [float(row[0] * 1e6) for row in sol.interfaces_mm],
+            "optical_path_centre_nm": (
+                float(sol.optical_path_mm[0] * 1e6) if sol.optical_path_mm is not None else None
             ),
         }
     raise ExecutionError("exec.socket_unknown", f"no output {socket!r}", node.id)

@@ -25,6 +25,16 @@ hp-FEM's `ElasticitySetup.shrinkage` (in the axisymmetric form the hoop part too
 may instead take a profile s(r). It adds to the thermal strain α ΔT. A shrinking film on a stiff
 substrate lowers the surface: u_z = −s t (1 + ν)/(1 − ν) under a wide film (uniaxial strain).
 
+Transparent layers (#175 L1): out come u_z of every interface (the top of every layer, the last
+the substrate's top; the first is the surface) and, for the layers with a refractive index n
+(the leading layers from the top; dn/dT per layer), the change of the single-pass optical path
+through them, Δ(OPL) = Σ ∫ [(dn/dT) ΔT + n ε_zz] dz (mm; > 0: a longer path), along the vertical
+line of every radius: n ε_zz integrates to n times the layer's thickness change u_z(top) −
+u_z(bottom), ΔT with Gauss–Legendre on every cell (the lines run on cell edges, so it is exact
+for the FE temperature). It is the path inside the layers only, not the shift of their top
+surface. Modulated heating: complex amplitudes, given as amplitude and phase lag like u_z.
+Where a vertical line crosses a void, interfaces and Δ(OPL) are NaN.
+
 Units: hp-FEM computes SI (metres, W/m², K, Pa); every conversion happens here (AGENTS.md rule
 3): lengths mm ↔ m, irradiance W/mm² ↔ W/m². Powers of the axisymmetric problem are per radian
 (×2π for the body).
@@ -33,7 +43,7 @@ Units: hp-FEM computes SI (metres, W/m², K, Pa); every conversion happens here 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -86,6 +96,8 @@ class Layer:
     poisson_ratio: float  # ν
     heat_capacity: float = 0.0  # ρc [J/(m³ K)] (modulated heating)
     shrinkage: float = 0.0  # linear free shrinkage s (eigenstrain −s I; > 0 shrinks)
+    refractive_index: float = 0.0  # n of a transparent layer (0: opaque)
+    thermo_optic: float = 0.0  # dn/dT [1/K] of a transparent layer
 
     def diffusion_length_mm(self, frequency_hz: float) -> float:
         """μ = √(2κ/(ρc ω)) in mm (inf for steady heating or without ρc)."""
@@ -105,7 +117,32 @@ class Layer:
             float(d["poisson_ratio"]),
             float(d.get("heat_capacity", 0.0)),
             float(d.get("shrinkage", 0.0) or 0.0),
+            float(d.get("refractive_index", 0.0) or 0.0),
+            float(d.get("thermo_optic", 0.0) or 0.0),
         )
+
+
+def transparent_layers(layers: list[Layer]) -> int:
+    """The number of transparent layers: those with a refractive index, the leading ones from the
+    top (the light has to reach them; the substrate reaches to the depth of the domain and ends
+    the optical path)."""
+    count = 0
+    for k, layer in enumerate(layers):
+        if layer.refractive_index < 0:
+            raise ValueError(f"layer {k + 1}: a negative refractive index")
+        if layer.thermo_optic and layer.refractive_index <= 0:
+            raise ValueError(f"layer {k + 1}: thermo_optic needs a refractive_index")
+        if layer.refractive_index > 0:
+            if k == len(layers) - 1:
+                raise ValueError(
+                    "the substrate takes no refractive index (the optical path ends on it)"
+                )
+            if count < k:
+                raise ValueError(
+                    f"layer {k + 1} is transparent below an opaque one: the light does not reach it"
+                )
+            count += 1
+    return count
 
 
 @dataclass(frozen=True)
@@ -144,6 +181,11 @@ class Solution:
     frequency_hz: float = 0.0
     uz_phase_deg: FloatArray | None = None  # phase lag of u_z (modulated)
     temperature_phase_deg: FloatArray | None = None  # phase lag of the temperature (modulated)
+    #: u_z of the interfaces [layer, radius] (the top of every layer; modulated: amplitudes)
+    interfaces_mm: FloatArray = field(default_factory=lambda: np.zeros((0, 0)))
+    interfaces_phase_deg: FloatArray | None = None  # their phase lags (modulated)
+    optical_path_mm: FloatArray | None = None  # Δ(OPL) through the transparent layers (or None)
+    optical_path_phase_deg: FloatArray | None = None  # its phase lag (modulated)
 
 
 def gaussian(power_w: float, radius_mm: float, r_mm: FloatArray) -> FloatArray:
@@ -352,6 +394,7 @@ def solve(
         raise ValueError("shrinkage is static: give it with steady heating (frequency 0)")
     if top_shrinkage is not None and layers[0].thickness_mm <= 0:
         raise ValueError("a shrinkage profile needs a layer above the substrate")
+    transparent_layers(layers)  # checks the optics before the solve
     r_nodes, z_nodes, owner = _meridian(
         layers, spot_mm, domain_radius_mm, cells_per_spot, frequency_hz if modulated else 0.0
     )
@@ -435,31 +478,82 @@ def solve(
     elasticity = hp.Elasticity2D(h1, es)
     u = elasticity.solve()
 
-    surface = np.array([[ri * M_PER_MM, 0.0] for ri in r_nodes])
-    shift = np.asarray(elasticity.displacements_at(u, surface))
+    # u_z of every interface (the first the surface) on the radii of the mesh
+    tops = _layer_tops(layers)
+    points = np.array([[ri * M_PER_MM, -d * M_PER_MM] for d in tops for ri in r_nodes])
+    shift = np.asarray(elasticity.displacements_at(u, points))
+    interfaces = np.asarray(shift[:, 1], dtype=complex).reshape(len(tops), nr) / M_PER_MM
     locator = hp.PointLocator2D(mesh)
-    temperature = np.array([complex(hp.evaluate_h1(h1, t, locator, list(p))) for p in surface])
-    uz = np.asarray(shift[:, 1], dtype=complex) / M_PER_MM
-    if not modulated:
-        return Solution(
-            r_mm=np.asarray(r_nodes),
-            uz_mm=np.real(uz),
-            temperature_k=np.real(temperature),
-            absorbed_w=absorbed,
-            domain_radius_mm=domain_radius_mm,
-            dofs=int(h1.num_dofs),
-        )
+
+    def temperature_at(r: float, z: float) -> complex:
+        return complex(hp.evaluate_h1(h1, t, locator, [r * M_PER_MM, z * M_PER_MM]))
+
+    temperature = np.array([temperature_at(ri, 0.0) for ri in r_nodes])
+    optical = _optical_path(
+        layers, r_nodes, z_nodes, owner, interfaces, temperature_at, int(order), void
+    )
+
+    def part(x: Any) -> FloatArray:  # steady: the real value; modulated: the amplitude
+        out: FloatArray = np.abs(x) if modulated else np.real(x)
+        return out
+
+    def lag(x: Any) -> FloatArray | None:
+        return np.degrees(np.angle(x)) if modulated else None
+
     return Solution(
         r_mm=np.asarray(r_nodes),
-        uz_mm=np.abs(uz),
-        temperature_k=np.abs(temperature),
+        uz_mm=part(interfaces[0]),
+        temperature_k=part(temperature),
         absorbed_w=absorbed,
         domain_radius_mm=domain_radius_mm,
         dofs=int(h1.num_dofs),
-        frequency_hz=frequency_hz,
-        uz_phase_deg=np.degrees(np.angle(uz)),
-        temperature_phase_deg=np.degrees(np.angle(temperature)),
+        frequency_hz=frequency_hz if modulated else 0.0,
+        uz_phase_deg=lag(interfaces[0]),
+        temperature_phase_deg=lag(temperature),
+        interfaces_mm=part(interfaces),
+        interfaces_phase_deg=lag(interfaces),
+        optical_path_mm=None if optical is None else part(optical),
+        optical_path_phase_deg=None if optical is None else lag(optical),
     )
+
+
+def _optical_path(
+    layers: list[Layer],
+    r_nodes: list[float],
+    z_nodes: list[float],
+    owner: list[int],
+    interfaces: Any,
+    temperature_at: Any,
+    order: int,
+    void: Defect | None,
+) -> Any:
+    """Δ(OPL) (mm, complex) through the transparent layers on the radii `r_nodes`, or None without
+    any: n (u_z(top) − u_z(bottom)) + (dn/dT) ∫ ΔT dz per layer; NaN where a line crosses the
+    void."""
+    count = transparent_layers(layers)
+    if count == 0:
+        return None
+    xi, wi = np.polynomial.legendre.leggauss(order + 1)  # exact for ΔT of order p on an edge
+    bottom = _layer_tops(layers)[count]  # depth of the transparent layers' bottom
+    blocked = [void is not None and r < void.radius_mm and void.depth_mm < bottom for r in r_nodes]
+    out = np.zeros(len(r_nodes), dtype=complex)
+    for k in range(count):
+        layer = layers[k]
+        out += layer.refractive_index * (interfaces[k] - interfaces[k + 1])
+        if not layer.thermo_optic:
+            continue
+        cells = [(z_nodes[j], z_nodes[j + 1]) for j in range(len(owner)) if owner[j] == k]
+        for i, r in enumerate(r_nodes):
+            if blocked[i]:
+                continue
+            integral = sum(
+                w * 0.5 * (hi - lo) * temperature_at(r, 0.5 * (hi + lo) + 0.5 * (hi - lo) * x)
+                for lo, hi in cells
+                for x, w in zip(xi, wi, strict=True)
+            )
+            out[i] += layer.thermo_optic * integral
+    out[np.array(blocked)] = complex(math.nan, math.nan)  # no optical path across the void
+    return out
 
 
 def on_grid(

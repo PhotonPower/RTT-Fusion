@@ -6,6 +6,20 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ### Neu
 
+- **Durchsichtige Schichten in `hpfem.thermoelastic`** (#175, Stufe L1): je Schicht des `stack`
+  die Brechzahl `refractive_index` und `thermo_optic` (dn/dT, 1/K); durchsichtig sind die
+  obersten Schichten mit Brechzahl, das Substrat bleibt undurchsichtig. Neue Ausgänge:
+  `interfaces` – u_z jeder Grenzfläche (Oberseite jeder Schicht, zuletzt die des Substrats) als
+  Liste von `HeightMap`, die erste ist `height` – und `optical_path` – die Änderung des einfachen
+  optischen Wegs durch die durchsichtigen Schichten, Δ(OPL) = ∫ [(dn/dT) ΔT + n ε_zz] dz, als
+  `HeightMap` (mm, > 0 länger; n ε_zz integriert zu n mal der Dickenänderung, ΔT mit Gauß-Legendre
+  längs der Zellkanten). Bei Modulation Amplituden, die Phasen in `interfaces_phase` und
+  `optical_path_phase`; `profile` und der Bericht zeigen Δ(OPL). Vorzeichen in
+  `docs/konventionen.md`. Referenzfälle: R-L1 Harzfilm 5 µm auf Silizium unter einem breiten Fleck
+  bei 1 kHz gegen die 1D-Schichtlösung bei einachsiger Dehnung – Dickenänderung 1,5e-4 (Toleranz
+  3,8e-3: thermischer FE-Fehler und Querdehnung des Substrats), thermooptischer Anteil 7e-5 (2e-3),
+  Δ(OPL) 1,2e-4, Phasen ≤ 0,03° (0,3°); R-L2 schrumpfender durchsichtiger Film: Δ(OPL) = n Δt auf
+  2e-5 (5e-4).
 - **Schrumpf in `hpfem.thermoelastic`** (#178, Stufe S1): je Schicht des `stack` der lineare freie
   Schrumpf `shrinkage` (s, dimensionslos, Vorgabe 0; s > 0 schrumpft), an hp-FEM als isotrope
   Eigendehnung −s I (achsensymmetrisch mit Umfangsanteil); er addiert sich im Löser zur thermischen

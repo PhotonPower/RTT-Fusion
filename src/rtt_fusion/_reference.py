@@ -59,7 +59,8 @@ NEEDS: dict[str, str] = {
     "hpfem.thermoelastic": "hpfem ≥ 0.7 (boundary heat flux, axisymmetric heat conduction; "
     "≥ 0.8 for modulated heating); evaluator in `rtt_fusion.graph.hpfem_thermoelastic`, adapter "
     "`adapters.hpfem_thermoelastic` (steady or modulated, axisymmetric; input `heating` an "
-    "irradiance Image or a Gaussian spot; input `shrinkage` an Image of the top layer's s)",
+    "irradiance Image or a Gaussian spot; input `shrinkage` an Image of the top layer's s; "
+    "`interfaces` a list of HeightMap, `optical_path` Δ(OPL) of the transparent layers)",
     "hpfem.grating": "hpfem (builds its Jones table from the job, 2 FEM solves per node); "
     "evaluator in `rtt_fusion.graph.hpfem_grating`; H or S arrive as rays (fieldtracing for "
     "the conversion)",

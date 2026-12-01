@@ -11,6 +11,12 @@ Verbindlich für alle Ports und Adapter; sie sind die von Raytatouille (`docs/ar
   Einfall wie BWPM: |ñ²k₀² − |k⊥|²| ≤ 10⁻¹²·|ñ²k₀²| gilt als k_z = 0.
 - Fresnel Convention A (Byrnes, arXiv:1603.02720v5, Gl. (6)): s = k_ein × N/|…| mit N ins
   zweite Medium, p = k̂ × s je Welle; TE = s, TM = p; bei senkrechtem Einfall r_p = −r_s.
+- Verformung einer Probe (`hpfem.thermoelastic`): Höhen und Grenzflächenverschiebungen u_z in mm,
+  zum Licht positiv (der Körper liegt bei z < 0, eine Hebung ist > 0); Schrumpf s > 0 verkürzt
+  (Eigendehnung −s I). Änderung des optischen Wegs Δ(OPL) = ∫ [(dn/dT) ΔT + n ε_zz] dz für den
+  einfachen Durchgang durch die durchsichtigen Schichten in mm, > 0 ein längerer Weg (ohne die
+  Verschiebung ihrer Oberseite). Modulierte Heizung: Amplitude und Phasenverzögerung arg θ in Grad
+  (T = T̄ + Re(θ e^(−iωt)), positiv: die Antwort folgt der Heizung später).
 
 ## Ports
 

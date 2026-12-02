@@ -17,7 +17,11 @@ arg θ (degrees; positive: the response follows the heating later). The mesh res
 diffusion length μ = √(2κ/(ρc ω)) of every layer.
 
 A void (a shrinkage cavity, "Lunker"; TM2) is a cylinder on the axis below the surface: its cells
-are left out of the mesh, so its walls are adiabatic and free of traction (`Defect`).
+are left out of the mesh, so its walls are adiabatic and free of traction (`Defect`). A filled void
+(#187; a gas, e.g. air in a delamination) keeps its cells with the filling's conductivity and heat
+capacity; mechanically the filling is a very soft solid (`SOFT_FILLING` × the smallest modulus of
+the layers, ν = 0, α = 0), so the walls stay practically free of traction: heat and elasticity
+share one map of degrees of freedom, the cells cannot be left out for the elasticity alone.
 
 Shrinkage (#178 S1, a curing resin, glue or lacquer): every layer may carry a linear free
 shrinkage s (dimensionless; s > 0 shrinks, s < 0 swells), the isotropic eigenstrain −s I of
@@ -68,6 +72,10 @@ from rtt_fusion._types import FloatArray
 ADAPTER_VERSION = "0.1.0"
 M_PER_MM = 1e-3
 W_PER_M2_PER_W_PER_MM2 = 1e6
+
+#: modulus of a void's filling relative to the smallest modulus of the layers (#187: the
+#: surface moves by less than 1e-3 relative between 1e-4 and 1e-8)
+SOFT_FILLING = 1e-6
 
 #: facet tags of the meridian
 TOP, SIDE, BOTTOM, AXIS = 1, 2, 3, 4
@@ -163,17 +171,33 @@ def transparent_layers(layers: list[Layer]) -> int:
 @dataclass(frozen=True)
 class Defect:
     """A void on the axis: a cylinder of `radius_mm` whose top lies `depth_mm` below the surface,
-    `height_mm` tall (no heat and no stress cross its walls)."""
+    `height_mm` tall. Empty (`conductivity` 0) no heat and no stress cross its walls; filled
+    (#187, a gas) it conducts heat with `conductivity` and stores it with `heat_capacity`
+    (modulated heating) and is mechanically a very soft solid."""
 
     depth_mm: float
     height_mm: float
     radius_mm: float
+    conductivity: float = 0.0  # κ of the filling [W/(m K)]; 0: empty
+    heat_capacity: float = 0.0  # ρc of the filling [J/(m³ K)] (modulated heating)
+
+    @property
+    def filled(self) -> bool:
+        return self.conductivity > 0
 
     @staticmethod
     def of(d: dict[str, Any]) -> Defect:
-        out = Defect(float(d["depth"]), float(d["height"]), float(d["radius"]))
+        out = Defect(
+            float(d["depth"]),
+            float(d["height"]),
+            float(d["radius"]),
+            float(d.get("conductivity", 0.0)),
+            float(d.get("heat_capacity", 0.0)),
+        )
         if not (out.depth_mm > 0 and out.height_mm > 0 and out.radius_mm > 0):
             raise ValueError("a void needs depth, height and radius > 0 (mm)")
+        if not (out.conductivity >= 0 and out.heat_capacity >= 0):
+            raise ValueError("the filling of a void needs conductivity and heat_capacity >= 0")
         if abs(float(d.get("x", 0.0))) > 0 or abs(float(d.get("y", 0.0))) > 0:
             raise ValueError("the axisymmetric model takes a void on the axis only (x = y = 0)")
         return out
@@ -534,6 +558,8 @@ def solve(
         spot_mm = float(r_mm[min(at, len(r_mm) - 1)])
     spot_mm = max(spot_mm, 1e-6)
     modulated = frequency_hz > 0
+    if modulated and void is not None and void.filled and void.heat_capacity <= 0:
+        raise ValueError("a modulated heating needs the heat_capacity of the void's filling")
     if modulated and any(layer.heat_capacity <= 0 for layer in layers):
         raise ValueError("modulated heating needs the heat capacity ρc of every layer")
     if modulated and (top_shrinkage is not None or any(layer.shrinkage for layer in layers)):
@@ -574,19 +600,24 @@ def solve(
     if void is not None:
         r_nodes, z_nodes, owner = _with_void(layers, r_nodes, z_nodes, void, domain_radius_mm)
     nr = len(r_nodes)
+    filling = len(layers) + 1  # the cell tag of a filled void
+    filled = void is not None and void.filled
     grid = np.array([[ri, zj] for zj in z_nodes for ri in r_nodes])
     cells: list[list[int]] = []
     tags: list[int] = []
     for j in range(len(z_nodes) - 1):
         for i in range(nr - 1):
             mid = 0.5 * (r_nodes[i] + r_nodes[i + 1])
-            if void is not None and void.holds(mid, -0.5 * (z_nodes[j] + z_nodes[j + 1])):
-                continue  # inside the void
             if radii is not None and mid > radii[owner[j]]:
                 continue  # beyond the layer's edge
+            tag = owner[j] + 1
+            if void is not None and void.holds(mid, -0.5 * (z_nodes[j] + z_nodes[j + 1])):
+                if not void.filled:
+                    continue  # inside the empty void
+                tag = filling  # inside the filled void
             a = j * nr + i
             cells += [[a, a + 1, a + nr + 1], [a, a + nr + 1, a + nr]]
-            tags += [owner[j] + 1, owner[j] + 1]
+            tags += [tag, tag]
     used = np.unique(np.array(cells))
     renumber = np.full(len(grid), -1)
     renumber[used] = np.arange(len(used))
@@ -613,11 +644,17 @@ def solve(
     setup.axis_tag = AXIS
     setup.background_conductivity = layers[-1].conductivity
     setup.conductivity = {k + 1: layer.conductivity for k, layer in enumerate(layers)}
+    if filled:
+        assert void is not None
+        setup.conductivity = {**setup.conductivity, filling: void.conductivity}
     setup.fixed_temperature = [(SIDE, 0.0), (BOTTOM, 0.0)]
     if modulated:
         setup.angular_frequency = 2 * math.pi * frequency_hz
         setup.background_heat_capacity = layers[-1].heat_capacity
         setup.heat_capacity = {k + 1: layer.heat_capacity for k, layer in enumerate(layers)}
+        if filled:
+            assert void is not None
+            setup.heat_capacity = {**setup.heat_capacity, filling: void.heat_capacity}
     thermal = hp.Thermal2D(h1, setup)
     # zero beyond the last radius: a step right after it, then zero to beyond the domain
     edge = r_mm[-1] * (1 + 1e-9) + 1e-12
@@ -635,12 +672,18 @@ def solve(
     es = hp.ElasticitySetup2D()
     sub = layers[-1]
     es.background = hp.ElasticMaterial(sub.youngs_modulus, sub.poisson_ratio)
-    es.materials = {
+    materials = {
         k + 1: hp.ElasticMaterial(layer.youngs_modulus, layer.poisson_ratio)
         for k, layer in enumerate(layers)
     }
+    expansion = {k + 1: layer.expansion for k, layer in enumerate(layers)}
+    if filled:  # a very soft filling that does not expand
+        soft = SOFT_FILLING * min(layer.youngs_modulus for layer in layers)
+        materials[filling] = hp.ElasticMaterial(soft, 0.0)
+        expansion[filling] = 0.0
+    es.materials = materials
     es.background_expansion = sub.expansion
-    es.thermal_expansion = {k + 1: layer.expansion for k, layer in enumerate(layers)}
+    es.thermal_expansion = expansion
     es.temperature = t
     es.reference_temperature = -temperature_change_k  # α (T − T₀) = α (T + ΔT)
     shrinkage = _shrinkage_grid(layers, z_nodes, domain_radius_mm, top_shrinkage, shrinkage_layer)

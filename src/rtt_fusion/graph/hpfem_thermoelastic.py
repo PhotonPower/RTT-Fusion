@@ -24,7 +24,10 @@ is the amplitude of the heating; `height` and `temperature` are amplitudes, `hei
 length √(2κ/(ρc ω)) – the depth the signal comes from – is in the report.
 
 A void (`defects`: one cylinder on the axis – depth of its top below the surface, height, radius,
-mm) is left out of the mesh: no heat and no stress cross its walls. Off-axis voids and 3D come with
+mm) is left out of the mesh: no heat and no stress cross its walls. A filled void (#187; a gas in a
+cavity or a delamination) takes the filling's `conductivity` (W/(m K)) and, for modulated heating,
+`heat_capacity` (ρc, J/(m³ K)): it conducts heat but is mechanically a very soft solid (its walls
+stay practically free). Air: κ 0.026 W/(m K), ρc 1.2e3 J/(m³ K). Off-axis voids and 3D come with
 TM3.
 
 Shrinkage (#178 S1; a curing resin, glue or lacquer): every layer of `stack` may carry
@@ -185,8 +188,9 @@ TYPE = NodeType(
             "defects",
             "data",
             [],
-            description="voids: [{depth, height, radius} in mm] – one cylinder on the axis below "
-            "the spot (depth: of its top below the surface); empty: none",
+            description="voids: [{depth, height, radius} in mm, optional filling conductivity "
+            "W/(m K) and heat_capacity J/(m³ K)] – one cylinder on the axis below the spot "
+            "(depth: of its top below the surface; conductivity 0: empty); empty: none",
         ),
         ParamSpec("order", "integer", 3, minimum=1, maximum=8, description="polynomial order"),
         ParamSpec(

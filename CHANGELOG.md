@@ -4,6 +4,8 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-02
+
 ### Neu
 
 - **`hpfem.bonded_part` mit Schrumpfkarte:** Der neue Eingang `shrinkage` nimmt ein Bild des

@@ -4,6 +4,8 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-02
+
 ### Neu
 
 - **`hpfem.bonded_part` mit Schrumpfkarte:** Der neue Eingang `shrinkage` nimmt ein Bild des
@@ -63,6 +65,10 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
   r = (1 − ñ)/(1 + ñ) (Aluminium 0,276 rad, Gold 0,570 rad gegen n = 1,5; ≤ 3,5e-11 rad ganze
   Pfade und knotenweise, 2,0e-10 rad als Feld), innere gegen äußere Reflexion π, Schichtprobe
   ganze Pfade = knotenweise, die Regel.
+- `section_to_group` an einem Abschnitt einer weiteren Lichtquelle (#176): Die inneren Blöcke
+  gehören jetzt zum System des Abschnitts (`rtt_source`), der Rest seines Baums geht an dessen
+  Quelle – vorher landete beides beim ersten System. Auch am ersten System neben einer weiteren
+  Quelle wird die richtige Quelle gewählt.
 - Der Eingang `shrinkage` von `hpfem.thermoelastic` und `hpfem.bonded_part` lehnt Bilder mit
   einer Einheit ab (Elektronen, Digitalwerte einer Kamera); erlaubt sind Bilder ohne Einheit oder
   mit "1".

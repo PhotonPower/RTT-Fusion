@@ -705,3 +705,9 @@ Block ausgewertet (skalares `math.exp` je Pixel, Einheiten aus mW/W und mm²/cm�
 |---|---|---|---|
 | BP4 | Eingang `shrinkage` von `hpfem.bonded_part`: gleichförmige Karte s = 0,01 | Hub wie mit dem Parameter `shrinkage` der Klebschicht | relativ < 1e-9 |
 | BP4 | Scheibe (r < 0,25 mm) und Rest getrennt | Summe der Hübe = Hub der ganzen Karte (lineare Elastizität, Überlagerung) | relativ < 1e-9 |
+
+## Kette Heizung → Verformung → Interferogramm (#173, #165)
+
+| Nr. | Fall | Sollwert | Ergebnis |
+|---|---|---|---|
+| CH1 | `hpfem.thermoelastic` (Epoxid 0,1 mm auf Aluminium, Gauß-Fleck 12 mW, Radius 1 mm) → Eingang `height` des Testspiegels im Michelson; vier Phasenschritte, Phase gegen den kalten Spiegel = 2 k h | Höhe des Blocks an den Kamerapixeln, Abweichung < 1 nm RMS (Abnahme #173) | 0,04 nm RMS bei 24 nm Wölbung, Maßstab 0,9988 (`tests/test_thermoelastic_chain.py`, Schranke 0,2 nm) |

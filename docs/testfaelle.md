@@ -741,6 +741,24 @@ Block ausgewertet (skalares `math.exp` je Pixel, Einheiten aus mW/W und mm²/cm�
 | BP4 | Eingang `shrinkage` von `hpfem.bonded_part`: gleichförmige Karte s = 0,01 | Hub wie mit dem Parameter `shrinkage` der Klebschicht | relativ < 1e-9 |
 | BP4 | Scheibe (r < 0,25 mm) und Rest getrennt | Summe der Hübe = Hub der ganzen Karte (lineare Elastizität, Überlagerung) | relativ < 1e-9 |
 
+## R-V1–R-V4: gefüllter Lunker in `hpfem.thermoelastic` (#187)
+
+Ein gefüllter Hohlraum (Gas in einem Lunker oder einer Ablösung) behält seine Zellen im Netz: Wärme
+mit κ und ρc der Füllung, mechanisch ein sehr weicher Festkörper (`SOFT_FILLING` = 1e-6 mal der
+kleinste Modul der Schichten, ν = 0, α = 0). Epoxid 0,1 mm (κ 0,2, α 60e-6, E 3 GPa, ν 0,35,
+ρc 1,8e6) auf Aluminium (κ 237, α 23e-6, E 70 GPa, ν 0,33); Luft κ 0,026 W/(m K) (Quelle `air`).
+Dilatometerfall: Gauß-Fleck 1/e²-Radius 0,139 mm, 0,6 mW absorbiert, Lunker Radius 50 µm, 20 µm
+hoch, Oberseite 20 µm tief, Gebiet 5 mm.
+
+| Nr. | Fall | Sollwert | Ergebnis |
+|---|---|---|---|
+| R-V1 | Luftspalt 10 µm (Radius 1,5 mm, Mitte der Schicht) unter gleichmäßigem Fleck (Radius 2 mm, 10 W/m²), stationär | Zusatzerwärmung der Mitte q g (1/κ_Luft − 1/κ_Epoxid) = 3,346e-3 K (ebener Wärmewiderstand, 1D) | 3,3460e-3 K, relativ 5e-5 (Toleranz 2e-3) |
+| R-V2 | Dilatometerfall, Füllung κ = 1e-7 | leerer Lunker (dasselbe Netz ohne seine Zellen) | Temperatur und Hebung relativ 7e-6 (1e-4) |
+| R-V3 | Füllung mit κ und ρc der Schicht, stationär und 1 kHz | Temperatur wie ohne Lunker | relativ 3e-6 bzw. 2e-9, Phase 7e-7° (1e-4, 0,01°) |
+| R-V4 | `SOFT_FILLING` 1e-6 → 1e-8 | Hebung unabhängig | relativ 6e-6 (1e-4); 1e-4 gibt 6e-4 |
+| – | Dilatometerfall, Luft gegen leer (Plausibilität, kein Sollwert) | Luft nimmt der Zusatzerwärmung mehr als der Zusatzhebung: 0 < Anteil Wärme < Anteil Hebung < 1 | Zusatzerwärmung 3,25 → 1,91 K (59 %), Zusatzhebung 12,0 → 8,7 nm (72 %) |
+| – | Block: Füllung als `defects`-Schlüssel `conductivity`, `heat_capacity` | im Bericht; κ < 0 und Modulation ohne ρc der Füllung abgewiesen | exakt |
+
 ## Kette Heizung → Verformung → Interferogramm (#173, #165)
 
 | Nr. | Fall | Sollwert | Ergebnis |

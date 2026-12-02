@@ -36,6 +36,13 @@ Reference cases (independent of the adapter):
 - BP2 one α everywhere, a uniform ΔT, the bottom sliding: free expansion without stress,
   u = α ΔT (r, z − z_bottom) – linear, so the FE space holds it exactly.
 - BP3 part and adhesive as wide as the domain are the layered stack (the same problem).
+- R-V1 (#187) a filled gap (thickness g, much wider than the layer is thick) inside a layer under a
+  uniform spot: at the centre the heat flows through it as through a plane resistance, the extra
+  temperature rise against the layer without the gap is q g (1/κ_fill − 1/κ_layer) (1D).
+- R-V2 a filling with κ → 0 is the empty void (the same mesh without the void's cells).
+- R-V3 a filling with the layer's own κ and ρc does not change the temperature (steady and
+  modulated) – only the soft mechanics stays.
+- R-V4 the surface does not depend on the softness of the filling (`SOFT_FILLING` 1e-6 → 1e-8).
 - BP4 the input `shrinkage` of the bonded part is the adhesive's profile: a uniform map equals
   the adhesive's parameter; linear elasticity: the strokes of a disc and of its complement add up
   to the stroke of the whole map (superposition).
@@ -316,7 +323,13 @@ def test_block_with_a_void() -> None:
     )
     assert with_void["peak_temperature_k"] > 1.2 * plain["peak_temperature_k"]
     assert with_void["centre_displacement_nm"] > plain["centre_displacement_nm"]
-    assert with_void["void"] == {"depth_mm": 0.02, "height_mm": 0.02, "radius_mm": 0.05}
+    assert with_void["void"] == {
+        "depth_mm": 0.02,
+        "height_mm": 0.02,
+        "radius_mm": 0.05,
+        "conductivity": 0.0,
+        "heat_capacity": 0.0,
+    }
     with pytest.raises(ExecutionError, match="one void"):
         _evaluate(Node("v", TYPE.type_id, params={**base, "defects": [void, void]}), "height")
     with pytest.raises(ExecutionError, match="on the axis"):
@@ -741,3 +754,105 @@ def test_the_shrinkage_input_refuses_a_camera_signal() -> None:
     signal = Image(np.full((20, 20), 0.01), (-0.2, 0.2, -0.2, 0.2), unit="e⁻")
     with pytest.raises(ExecutionError, match="not a dimensionless shrinkage"):
         _evaluate(node, "height", {"shrinkage": [signal]})
+
+
+EPOXY = ad.Layer("epoxy", 0.1, 0.2, 6e-5, 3e9, 0.35, 1.8e6)
+ALUMINIUM = ad.Layer("Al", 0.0, 237.0, 23e-6, 70e9, 0.33, 2.4e6)
+AIR = 0.026  # W/(m K), docs/quellen.md "air"
+AIR_HEAT_CAPACITY = 1.2e3  # J/(m³ K)
+
+
+def _dilatometer(void: ad.Defect | None, frequency_hz: float = 0.0) -> ad.Solution:
+    """Epoxy 0.1 mm on aluminium under a Gaussian spot (1/e² radius 0.139 mm, 0.6 mW absorbed)."""
+    w = 0.139
+    r = np.linspace(0.0, 3 * w, 61)
+    return ad.solve(
+        [EPOXY, ALUMINIUM],
+        r,
+        ad.gaussian(0.6e-3, w, r),
+        1.0,
+        5.0,
+        spot_mm=w,
+        frequency_hz=frequency_hz,
+        void=void,
+    )
+
+
+LUNKER = {"depth_mm": 0.02, "height_mm": 0.02, "radius_mm": 0.05}
+
+
+def test_r_v1_a_filled_gap_is_a_plane_thermal_resistance() -> None:
+    a, q, g = 2.0, 1e-5, 0.01  # spot radius mm, W/mm² (10 W/m²), gap mm
+    r = np.linspace(0.0, a, 81)
+    e = np.full_like(r, q)
+    plain = ad.solve([EPOXY, ALUMINIUM], r, e, 1.0, 20.0, spot_mm=a)
+    gap = ad.solve(
+        [EPOXY, ALUMINIUM], r, e, 1.0, 20.0, spot_mm=a, void=ad.Defect(0.045, g, 1.5, AIR)
+    )
+    exact = q * 1e6 * g * 1e-3 * (1 / AIR - 1 / EPOXY.conductivity)
+    assert gap.temperature_k[0] - plain.temperature_k[0] == pytest.approx(exact, rel=2e-3)
+
+
+def test_r_v2_a_filling_without_conductivity_is_the_empty_void() -> None:
+    empty = _dilatometer(ad.Defect(**LUNKER))
+    tiny = _dilatometer(ad.Defect(**LUNKER, conductivity=1e-7))
+    assert tiny.temperature_k[0] == pytest.approx(empty.temperature_k[0], rel=1e-4)
+    assert tiny.uz_mm[0] == pytest.approx(empty.uz_mm[0], rel=1e-4)
+
+
+def test_r_v3_a_filling_of_the_layer_does_not_change_the_heat() -> None:
+    same = ad.Defect(**LUNKER, conductivity=EPOXY.conductivity, heat_capacity=EPOXY.heat_capacity)
+    assert _dilatometer(same).temperature_k[0] == pytest.approx(
+        _dilatometer(None).temperature_k[0], rel=1e-4
+    )
+    if not ad.modulated_available():
+        return
+    wave, plain = _dilatometer(same, 1000.0), _dilatometer(None, 1000.0)
+    assert wave.temperature_k[0] == pytest.approx(plain.temperature_k[0], rel=1e-4)
+    assert wave.temperature_phase_deg is not None and plain.temperature_phase_deg is not None
+    assert wave.temperature_phase_deg[0] == pytest.approx(plain.temperature_phase_deg[0], abs=0.01)
+
+
+def test_r_v4_the_surface_does_not_depend_on_the_softness_of_the_filling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    air = ad.Defect(**LUNKER, conductivity=AIR)
+    soft = _dilatometer(air).uz_mm[0]
+    monkeypatch.setattr(ad, "SOFT_FILLING", 1e-8)
+    assert _dilatometer(air).uz_mm[0] == pytest.approx(soft, rel=1e-4)
+
+
+def test_air_in_a_void_takes_part_of_the_heat_but_less_of_the_bulge() -> None:
+    """#187: air lowers the extra heating of the void more than its extra bulge."""
+    plain, empty = _dilatometer(None), _dilatometer(ad.Defect(**LUNKER))
+    air = _dilatometer(ad.Defect(**LUNKER, conductivity=AIR))
+    heat = (air.temperature_k[0] - plain.temperature_k[0]) / (
+        empty.temperature_k[0] - plain.temperature_k[0]
+    )
+    bulge = (air.uz_mm[0] - plain.uz_mm[0]) / (empty.uz_mm[0] - plain.uz_mm[0])
+    assert 0 < heat < bulge < 1
+
+
+def test_block_with_a_filled_void() -> None:
+    shared: dict[str, Any] = {}
+    base = {"spot_power": 0.01, "spot_radius": 0.05, "points": 21}
+    void = {"depth": 0.02, "height": 0.02, "radius": 0.05}
+    empty = _evaluate(
+        Node("v", TYPE.type_id, params={**base, "defects": [void]}), "report", shared=shared
+    )
+    air = _evaluate(
+        Node("a", TYPE.type_id, params={**base, "defects": [dict(void, conductivity=AIR)]}),
+        "report",
+        shared=shared,
+    )
+    assert air["peak_temperature_k"] < empty["peak_temperature_k"]
+    assert air["void"]["conductivity"] == AIR
+    with pytest.raises(ExecutionError, match=">= 0"):
+        _evaluate(
+            Node("n", TYPE.type_id, params={**base, "defects": [dict(void, conductivity=-1)]}),
+            "height",
+        )
+    if ad.modulated_available():
+        wave = {**base, "frequency": 100.0, "defects": [dict(void, conductivity=AIR)]}
+        with pytest.raises(ExecutionError, match="heat_capacity"):
+            _evaluate(Node("m", TYPE.type_id, params=wave), "height")

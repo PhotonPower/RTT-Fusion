@@ -24,6 +24,12 @@ Reference cases (independent of the code under test):
 - F4 rule: paths whose polarisation maps agree up to a positive factor (ideal mirrors, the plain
   Michelson; to |1 − γ| ≤ 2.5e-6, γ the normalised Frobenius product of two maps) keep the scalar
   bundles – one coherence group, the image as node-wise.
+- F5 the rule per pixel: a Michelson with the same glass singlet (n 1.5168, R ±51.68 mm, 4 mm
+  thick) in each arm – the maps vary over the pupil (s and p are transmitted differently at
+  oblique incidence, |1 − γ| 5e-4 against the first ray) but agree where the two arms meet: one
+  scalar group. Its image against the polarised one (forced) differs only by the interpolation of
+  the ray image, which falls as the ray spacing squared (rings 8 → 16: by a factor ≥ 3); one lens
+  moved by 5 mm along its arm gives two polarised groups.
 
 Total internal reflection is not tested: it needs a retro-reflecting prism (two reflections, a
 lateral offset of the returning beam) in the Michelson; its phase comes from the same complex
@@ -42,7 +48,7 @@ import numpy as np
 import pytest
 from test_layered_sample import LAMBDA_MM, SYSTEM, _close, image, layered
 
-from rtt_fusion.graph import builtin_registry, graph_from_raytatouille
+from rtt_fusion.graph import backend_rtt, builtin_registry, graph_from_raytatouille
 from rtt_fusion.graph.backend_rtt import EVALUATORS, _jones_maps_agree
 from rtt_fusion.graph.execute import Executor
 from rtt_fusion.graph.imaging import Image
@@ -172,3 +178,109 @@ def test_f4_the_rule_on_given_maps() -> None:
     # tolerance: |1 − γ| ≤ 2.5e-6 (a phase of 2e-6 rad passes, 5e-6 rad not)
     assert _jones_maps_agree([m, np.exp(2e-6j) * m])
     assert not _jones_maps_agree([m, np.exp(5e-6j) * m])
+
+
+# ------------------------------------------------------------------------------------ F5
+
+
+def test_f5_the_rule_per_pixel_on_given_maps() -> None:
+    """Maps varying over the rays, the same in both paths where they land: agree per pixel."""
+    n = 5
+    m = np.zeros((n, 3, 2), dtype=complex)
+    m[:, 0, 0] = 1.0
+    m[:, 1, 1] = 1.0 + 0.05 * np.arange(n)  # s/p ratio varies over the pupil
+    at = np.stack([np.arange(n, dtype=float), np.zeros(n), np.zeros(n)], axis=1)
+    assert not _jones_maps_agree([m, 2.0 * m])  # without positions: against the first ray
+    assert _jones_maps_agree([m, 2.0 * m], [at, at])
+    assert _jones_maps_agree([m, 2.0 * m[::-1]], [at, at[::-1]])  # the order does not matter
+    assert not _jones_maps_agree([m, m[::-1]], [at, at])  # other maps where they meet
+    assert not _jones_maps_agree([m, -m], [at, at])
+    assert _jones_maps_agree([m, m, m], [at, at + 1e-9, at])
+
+
+def _lens_arms(move_mm: float = 0.0) -> dict[str, Any]:
+    """The Michelson with the same glass singlet in each arm, 20 mm from the beam splitter; the
+    test arm's lens moved by `move_mm` along its arm."""
+    d: dict[str, Any] = json.loads(SYSTEM.read_text(encoding="utf-8"))
+    ap = {"type": "circular", "radius": 12.5}
+
+    def lens(
+        name: str, position: list[float], rotation: list[float], ids: list[str]
+    ) -> dict[str, Any]:
+        def conic(r: float) -> dict[str, Any]:
+            return {"base": {"type": "conic", "radius": r}}
+
+        return {
+            "type": "lens",
+            "name": name,
+            "pose": {"position": position, "rotation_deg": rotation},
+            "material": "CONST:1.5168",
+            "surfaces": [
+                {"id": ids[0], "shape": conic(51.68), "aperture": ap},
+                {
+                    "id": ids[1],
+                    "pose": {"position": [0.0, 0.0, 4.0]},
+                    "shape": conic(-51.68),
+                    "aperture": ap,
+                },
+            ],
+        }
+
+    d["root"]["children"][1:1] = [
+        lens("reference lens", [0.0, 0.0, 70.0], [0.0, 0.0, 0.0], "RA RB".split()),
+        lens("test lens", [0.0, 20.0 + move_mm, 50.0], [-90.0, 0.0, 0.0], "TA TB".split()),
+    ]
+
+    def arm(name: str, split: tuple[str, str], mirror: str, a: str, b: str) -> dict[str, Any]:
+        events = [
+            ("BS", split[0]),
+            (a, "refract"),
+            (b, "refract"),
+            (mirror, "reflect"),
+            (b, "refract"),
+            (a, "refract"),
+            ("BS", split[1]),
+            ("DET", "transmit"),
+        ]
+        return {"name": name, "events": [{"surface": s, "kind": k} for s, k in events]}
+
+    d["paths"] = [
+        arm("reference arm", ("transmit", "reflect"), "M1", "RA", "RB"),
+        arm("test arm", ("reflect", "transmit"), "M2", "TA", "TB"),
+    ]
+    return d
+
+
+def _lens_image(d: dict[str, Any], rings: int) -> Image:
+    shared = {
+        "system": rt.System.from_json(json.dumps(d)),
+        "rings": rings,
+        "pixels": [32, 24],
+        "rtt_execution": "paths",
+    }
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        im: Image = Executor(
+            graph_from_raytatouille(d), builtin_registry(), dict(EVALUATORS), shared
+        ).evaluate("camera", "image")
+    return im
+
+
+def test_f5_equal_arms_with_lenses_stay_scalar(monkeypatch: pytest.MonkeyPatch) -> None:
+    d = _lens_arms()
+    scalar = {rings: _lens_image(d, rings) for rings in (8, 16)}
+    assert [k.polarisation for k in scalar[8].groups] == [0]
+    monkeypatch.setattr(backend_rtt, "_jones_maps_agree", lambda *_: False)
+    polarised = {rings: _lens_image(d, rings) for rings in (8, 16)}
+    assert len(polarised[8].groups) == 2
+    error = {
+        rings: float(np.max(np.abs(scalar[rings].values - polarised[rings].values)))
+        / float(np.max(polarised[rings].values))
+        for rings in (8, 16)
+    }
+    assert error[16] < 3e-5  # the interpolation of the ray image
+    assert error[16] < error[8] / 3  # falls as the ray spacing squared
+
+
+def test_f5_unequal_arms_with_lenses_go_polarised() -> None:
+    assert len(_lens_image(_lens_arms(5.0), 8).groups) == 2

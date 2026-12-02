@@ -4,6 +4,17 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ## [Unreleased]
 
+### Geändert
+
+- **Fresnel-Regel je Pixel** (offen aus #196): Ob die Pfade einer Kohärenzgruppe skalar
+  interferieren dürfen, prüft die Regel jetzt, wenn der Vergleich mit dem ersten Strahl scheitert,
+  je Pixel – jeder Strahl gegen den nächsten Strahl jedes anderen Pfads am Detektor, also die
+  Strahlen, die dort interferieren. Zwei gleiche Arme mit brechenden Linsen (Linnik mit echten
+  Objektiven; s und p werden schräg verschieden durchgelassen) laufen so wieder skalar statt
+  polarisiert, zum halben Aufwand. F5: Michelson mit derselben Glaslinse in jedem Arm – eine
+  skalare Gruppe, Abweichung vom polarisierten Bild nur die Interpolation des Strahlbilds
+  (1,2e-5 der Spitze bei 16 Ringen, fallend mit dem Strahlabstand zum Quadrat).
+
 ### Neu
 
 - **Gefüllter Lunker in `hpfem.thermoelastic`** (#187): Ein Eintrag in `defects` nimmt die

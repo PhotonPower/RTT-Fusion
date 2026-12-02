@@ -653,16 +653,51 @@ Grenzen: Mehrfachreflexe in der Schicht nur, wenn das System dafür Pfade hat (s
 der nächste Umlauf trägt R_oben · R_unten des ersten, 0,04 R_unten bei n = 1,5); keine
 Airy-Summe für Schichten unter der Kohärenzlänge. Δ_n gilt für senkrechten Durchgang (Fehler
 θ²/2, 2,2e-3 bei NA 0,1 in n = 1,5) und wird am unteren Auftreffpunkt gelesen; Reflexe an
-Grenzflächen zwischen zwei durchsichtigen Schichten bekommen kein Δ_n. Im skalaren Strahlbild
-ganzer Pfade (R ohne ersetzten Block) trägt ein Reflex die Amplitude √Gewicht ohne die Phase des
-Fresnel-Koeffizienten; knotenweise und als Feld (H) trägt die Polarisationsmatrix sie mit
-(gemessen am Bildmittelpunkt, Pfad `layer` allein: 0,1414 ganze Pfade gegen 0,1431 knotenweise –
-die Phase der Reflexion am Metall). Die Lage der Hüllkurven und die Phasenänderungen durch Karten
-bleiben in beiden richtig, die gegenseitige Phase der Reflexe und eines Reflexes gegen den
-Referenzarm nur knotenweise und in H – bei überlappenden Korrelogrammen (Schichten unter der
-Kohärenzlänge) daher knotenweise oder mit Feldern rechnen. Offen aus der Abnahme: die Kette mit dem Referenzfall Epoxid 0,1 mm auf Aluminium (hp-FEM
+Grenzflächen zwischen zwei durchsichtigen Schichten bekommen kein Δ_n. Die Phase der
+Fresnel-Koeffizienten (Reflexion am Metall) tragen seit F1–F4 auch ganze Pfade; vorher fehlte sie
+im skalaren Strahlbild (gemessen am Bildmittelpunkt, Pfad `layer` allein: 0,1414 ganze Pfade gegen
+0,1431 knotenweise; mit 8 Ringen, 32 × 24 Pixeln 0,1342 gegen 0,1147) – jetzt gleich (F3).
+Offen aus der Abnahme: die Kette mit dem Referenzfall Epoxid 0,1 mm auf Aluminium (hp-FEM
 → beide Reflexe, Rückgewinnung der Hebung und Lage des unteren Reflexes; hp-FEM-Lauf auf dem
 Server) und der Vergleich der Platte mit Jewell et al.
+
+## F1–F4: Phase der Fresnel-Koeffizienten im Strahlbild ganzer Pfade
+
+Erreichen mehrere reine Raytatouille-Pfade einer Quelle einen Detektor, interferieren sie; das
+Bild der unpolarisierten Quelle ist die inkohärente Summe zweier orthogonaler
+Eingangspolarisationen, ½ Σ_p |Σ_Pfade a M e_p e^(ik₀OPL)|², M die Polarisationsmatrix
+(`prt`) eines Strahls. Die Pfade laufen deshalb mit Raytatouilles Polarisationsstrahlverfolgung
+als zwei Gruppen (Schlüssel 0 und 1), wie knotenweise und im Feld (H). Das skalare Bild
+(Amplitude √Gewicht) nimmt im Interferenzterm zweier Strahlen γ = ⟨M₁, M₂⟩_F/(‖M₁‖ ‖M₂‖) = 1 an;
+das gilt nur für M₂ = c M₁ mit c > 0 (Cauchy–Schwarz). Regel: haben alle Strahlen der Gruppe
+|1 − γ| ≤ 2,5e-6 gegen den ersten (zwei beliebige Strahlen dann ≤ 1e-5: eine Phase von 1e-5 rad,
+λ/600000, oder so viel Kontrast; unter der Genauigkeit des Strahlbilds selbst, W52), bleibt das
+skalare Bild – ideale Spiegel und Teiler, ein um 1 mrad gekippter Spiegel (W9: 1e-6). Ein
+einzelner Pfad bleibt skalar (exakt bis auf die Interpolation). Zeit (Michelson, 30 Ringe, 256²
+Pixel): ideal 77 ms wie vorher, mit Metallprobe 158 ms statt 83 ms (zwei Gruppen im Bild).
+
+System: der Michelson der Schichtprobe (L2, Vakuum, idealer Teiler und Referenzspiegel), die
+Oberseite S1 der Probe am Ort des Testspiegels. Streifenphase ψ und Modulation B am Bildmittelpunkt
+aus vier Stellungen des Referenzspiegels (λ/8 je Schritt, sein Arm 2·λ/8 länger: I_j = A
++ B cos(ψ − jπ/2)). Sollwert: Fresnel bei senkrechtem Einfall aus Vakuum, r = (1 − ñ)/(1 + ñ),
+ñ = n + ik (Zeitfaktor e^(−iωt), `docs/konventionen.md`); in Convention A ist r_p = −r_s mit dem
+mitgedrehten p-Vektor – dasselbe physikalische Feld für beide Polarisationen, die Matrix
+r_s (I − k kᵀ). Raytatouilles idealer Spiegel verhält sich dabei wie r = −1 (dieselbe Phase wie
+das Dielektrikum n = 1,5). Test: `test_fresnel_phase.py`.
+
+| Fall | Größe | Sollwert | Ergebnis |
+| --- | --- | --- | --- |
+| F1 | Metallprobe (Aluminium 1,2 + 7,0i; Gold 0,2 + 3,4i) gegen n = 1,5 am selben Ort; ganze Pfade und knotenweise | Δψ = arg(r_Metall/r_1,5) = 0,276 bzw. 0,570 rad (vorher 0); B-Verhältnis \|r_Metall/r_1,5\| | 1e-8 (gemessen 8,8e-12 und 3,5e-11 rad; B 3,1e-11 und 5,4e-11) |
+| F1 | Gold als Feld (H, 1 mm Gauß-Strahl) | wie oben; ψ wie im Strahlbild | 1e-8 (gemessen 2,0e-10 rad, B 1,9e-10; ψ 1,0e-12 rad) |
+| F2 | Reflex an S2 unter der Schicht n = 1,5: Substrat 1,0 (r = +0,2) gegen 2,0 (r = −1/7) | Δψ = π (vorher 0), B-Verhältnis 1,4 | 1e-8 (gemessen 2,8e-14 rad, 1,1e-14) |
+| F3 | Schichtprobe L2 (0,1 mm n = 1,5 auf 1,2 + 7,0i), Pfad `layer` bzw. `top` und `layer` mit Referenzarm | ganze Pfade = knotenweise (ganzes Bild) | 1e-9 (gemessen 1,2e-10 und 1,1e-10) |
+| F4 | idealer Michelson; dielektrische Probe; Metallprobe; Regel an vorgegebenen Matrizen | eine skalare Gruppe, wie knotenweise; eine; zwei; c M (c > 0) gleich, −M, iM, ungleiche s/p-Beträge, Phase 5e-6 rad ungleich, 2e-6 rad gleich | 1e-12; exakt |
+
+Totalreflexion nicht geprüft: sie braucht im Michelson ein rückstrahlendes Prisma (zwei
+Reflexionen, seitlich versetzter Rückweg); ihre Phase kommt aus denselben komplexen
+Fresnel-Koeffizienten der Polarisationsstrahlverfolgung wie die des Metalls. Grenze der Regel: sie
+vergleicht jeden Strahl mit dem ersten, nicht Strahlen am selben Pixel – zwei gleiche Arme mit
+gekrümmten Wellen (Linnik, Objektive) laufen deshalb polarisiert, auch wo das skalare Bild genügte.
 
 ## CU1–CU6: Härtungsmodell `material.curing` (#178, Stufe S2)
 
@@ -705,3 +740,9 @@ Block ausgewertet (skalares `math.exp` je Pixel, Einheiten aus mW/W und mm²/cm�
 |---|---|---|---|
 | BP4 | Eingang `shrinkage` von `hpfem.bonded_part`: gleichförmige Karte s = 0,01 | Hub wie mit dem Parameter `shrinkage` der Klebschicht | relativ < 1e-9 |
 | BP4 | Scheibe (r < 0,25 mm) und Rest getrennt | Summe der Hübe = Hub der ganzen Karte (lineare Elastizität, Überlagerung) | relativ < 1e-9 |
+
+## Kette Heizung → Verformung → Interferogramm (#173, #165)
+
+| Nr. | Fall | Sollwert | Ergebnis |
+|---|---|---|---|
+| CH1 | `hpfem.thermoelastic` (Epoxid 0,1 mm auf Aluminium, Gauß-Fleck 12 mW, Radius 1 mm) → Eingang `height` des Testspiegels im Michelson; vier Phasenschritte, Phase gegen den kalten Spiegel = 2 k h | Höhe des Blocks an den Kamerapixeln, Abweichung < 1 nm RMS (Abnahme #173) | 0,04 nm RMS bei 24 nm Wölbung, Maßstab 0,9988 (`tests/test_thermoelastic_chain.py`, Schranke 0,2 nm) |

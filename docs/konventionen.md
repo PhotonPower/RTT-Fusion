@@ -78,8 +78,13 @@ einer geheizten Probe kommen aus demselben Block auf demselben Raster); außerha
 ΔT = 0. Mit dem Thermoreflexionskoeffizienten C_TR (`thermoreflectance`, 1/K; > 0: die heiße
 Stelle reflektiert mehr) ist R = R₀ (1 + C_TR ΔT); der Amplitudenfaktor √(1 + C_TR ΔT) wirkt auf
 jede Reflexion an der Fläche (die Richtung wechselt die Seite der Flächenachse), am Auftreffpunkt
-des Strahls. Die Phase der Reflexion bleibt (Stufe 2 von #177), C_TR hängt nicht von Winkel,
-Polarisation und Wellenlänge ab. Bei modulierter Heizung ist die Karte eine Amplitude und wirkt
+des Strahls. Mit C_φ (`thermoreflectance_phase`, rad/K; Stufe 2 von #177) wird der
+Reflexionskoeffizient r zu r e^(iC_φ ΔT) (Zeitfaktor e^(−iωt): C_φ > 0 verzögert die Welle wie ein
+längerer Weg); zusammen ist d(ln r)/dT = C_TR/2 + i C_φ. Die Phase ist bei jeder Wellenlänge
+dieselbe und geht als optischer Weg C_φ ΔT λ/(2π) in den Strahl ein (λ Vakuumwellenlänge); bei
+senkrechtem Einfall erscheint sie als Höhe −C_φ ΔT λ/(4π n), anders als eine echte Höhe
+abhängig von λ – sie verschiebt die Streifen, nicht die Einhüllende eines Weißlicht-Korrelogramms.
+C_TR und C_φ hängen nicht von Winkel, Polarisation und Wellenlänge ab. Bei modulierter Heizung ist die Karte eine Amplitude und wirkt
 statisch. Test `tests/test_thermoreflectance.py`.
 
 ## Ports

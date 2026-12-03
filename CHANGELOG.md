@@ -4,6 +4,21 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ## [Unreleased]
 
+### Neu
+
+- **Phase der Thermoreflexion** (#177, Stufe 2): `rtt.mirror` hat den Parameter
+  `thermoreflectance_phase` C_φ (rad/K). Mit der Temperaturkarte am Eingang `temperature` wird der
+  Reflexionskoeffizient r zu r e^(iC_φ ΔT) am Auftreffpunkt jedes reflektierten Strahls –
+  zusammen mit C_TR die komplexe Thermoreflexion d(ln r)/dT = C_TR/2 + i C_φ (Metalle, Schichten).
+  Die Phase ist bei jeder Wellenlänge dieselbe (als optischer Weg C_φ ΔT λ/(2π) je Strahl): Sie
+  verschiebt die Streifen wie eine Höhe, aber nicht die Einhüllende eines Weißlicht-Korrelogramms
+  – bei senkrechtem Einfall die scheinbare Höhe −C_φ ΔT λ/(4π n). Gilt für ganze Pfade,
+  knotenweise, Felder (H) und Spektren (S), nur im System der eigenen Quelle. Tests TR7–TR9:
+  gleichmäßiges ΔT verschiebt die Phase der Phasenschiebung um genau −C_φ ΔT (≤ 8e-10 rad, auch
+  bei 0,5 µm und mit C_TR zusammen), Kontrast und Bild jedes Arms bleiben; ein Gauß-Profil kommt
+  aus der Phasenkarte zurück (6,1e-3 der Spitze, Schranke 7,1e-3). Intern nimmt `Effects.opl` die
+  Vakuumwellenlänge.
+
 ## [0.12.1] - 2026-12-03
 
 ### Neu

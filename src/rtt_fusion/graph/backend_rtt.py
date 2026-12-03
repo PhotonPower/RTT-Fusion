@@ -464,9 +464,13 @@ class Effects:
         """Amplitude factor of the recorded rays `rows` for the events before slot `upto`."""
         return thermoreflectance.amplitude_factor(self.reflectance, rec, rows, layouts, upto)
 
-    def opl(self, rec: Any, rows: Any, layouts: list[Any], upto: int) -> Any:
-        """OPL (mm) the index paths add to the recorded rays `rows` before slot `upto`."""
-        return layered_sample.extra_opl(self.index_paths, rec, rows, layouts, upto)
+    def opl(self, rec: Any, rows: Any, layouts: list[Any], upto: int, wavelength_um: float) -> Any:
+        """OPL (mm) the index paths and the phase of the thermoreflectance (#177 stage 2, the
+        same phase at every vacuum wavelength `wavelength_um`) add to the recorded rays `rows`
+        before slot `upto`."""
+        return layered_sample.extra_opl(
+            self.index_paths, rec, rows, layouts, upto
+        ) + thermoreflectance.phase_path(self.reflectance, rec, rows, layouts, upto, wavelength_um)
 
 
 NO_EFFECTS = Effects({}, {})
@@ -522,7 +526,8 @@ def _index_paths(ctx: Context) -> dict[str, layered_sample.IndexPath]:
 
 def _reflectances(ctx: Context) -> dict[str, thermoreflectance.Thermoreflectance]:
     """The thermoreflectance of every Raytatouille block of the present system (#176) whose input
-    `temperature` is linked and whose `thermoreflectance` C_TR is not 0 (#177), by surface id:
+    `temperature` is linked and whose `thermoreflectance` C_TR or `thermoreflectance_phase` C_φ
+    is not 0 (#177), by surface id:
     the temperature map, evaluated through the executor, placed like a height map
     (`height_offset`). It changes no geometry, so the compiled systems stay; the executor's key
     holds the map (`validate.node_through`)."""
@@ -532,7 +537,8 @@ def _reflectances(ctx: Context) -> dict[str, thermoreflectance.Thermoreflectance
             continue
         links = ctx.graph.links_to(n.id, "temperature")
         coefficient = float(n.params.get("thermoreflectance", 0.0) or 0.0)
-        if not links or coefficient == 0.0:
+        phase = float(n.params.get("thermoreflectance_phase", 0.0) or 0.0)
+        if not links or (coefficient == 0.0 and phase == 0.0):
             continue
         if ctx.evaluate is None:
             raise ExecutionError(
@@ -551,7 +557,9 @@ def _reflectances(ctx: Context) -> dict[str, thermoreflectance.Thermoreflectance
             )
         offset = tuple(float(v) for v in (n.params.get("height_offset") or [0.0, 0.0])[:2])
         try:
-            out[surfaces[0]] = thermoreflectance.placed(value, coefficient, (offset[0], offset[1]))
+            out[surfaces[0]] = thermoreflectance.placed(
+                value, coefficient, (offset[0], offset[1]), phase
+            )
         except thermoreflectance.ReflectanceError as e:
             raise ExecutionError("exec.param", f"temperature: {e}", n.id) from e
     return out
@@ -1147,7 +1155,7 @@ def _scalar_rays(
     # thermoreflectance (#177): √(1 + C_TR ΔT) per reflection at a heated surface; the index path
     # of a layered sample (#175 L2) per pass through its layers
     gain = effects.gain(rec, rows, layouts, rec.slots - 1)
-    extra = effects.opl(rec, rows, layouts, rec.slots - 1)
+    extra = effects.opl(rec, rows, layouts, rec.slots - 1, float(compiled.wavelengths_um[wl]))
     bundle = RayBundle(
         key=CoherenceKey(_coherence_source(ctx), field, wl, 0),
         wavelength_um=float(compiled.wavelengths_um[wl]),
@@ -1328,7 +1336,7 @@ def _polarised_rays(
         direction=k_last,
         opl=np.asarray(rec.opl)[rows, last]
         + _start_opl(rec, rows, _object_index(compiled, wl))
-        + effects.opl(rec, rows, layouts, last),
+        + effects.opl(rec, rows, layouts, last, float(compiled.wavelengths_um[wl])),
         amplitude=(
             np.sqrt(np.clip(s / 2.0, 0.0, None)) * np.asarray(apod)[idx[rows]] * gain
         ).astype(complex),
@@ -1619,7 +1627,7 @@ def _split_path(
         direction=k_a,
         opl=np.asarray(rec_a.opl)[rows, last]
         + _start_opl(rec_a, rows, _object_index(compiled, wl))
-        + effects.opl(rec_a, rows, layouts, last),
+        + effects.opl(rec_a, rows, layouts, last, float(compiled.wavelengths_um[wl])),
         # the field is amplitude·prt·jones; the splitter's factors are in prt (power-normalised
         # P), the polarisation-independent ones (s) in the amplitude; the block that follows
         # splits the field again into scalar and prt
@@ -1780,7 +1788,7 @@ def _trace_run(
         direction=k_b,
         opl=np.asarray(b.opl)[src]
         + np.asarray(rec.opl)[rows, slot]
-        + effects.opl(rec, rows, layouts, slot),
+        + effects.opl(rec, rows, layouts, slot, float(b.wavelength_um)),
         amplitude=c,
         source_xy=np.asarray(b.source_xy)[src],
         alive=np.abs(c) > 0,
@@ -1971,7 +1979,7 @@ def _fields(
         direction=k_out,
         opl=np.asarray(rec.opl)[rows, port]
         + _start_opl(rec, rows, _object_index(compiled, wl))
-        + effects.opl(rec, rows, layouts, port),
+        + effects.opl(rec, rows, layouts, port, float(compiled.wavelengths_um[wl])),
         amplitude=(
             np.sqrt(np.clip(s / 2.0, 0.0, None)) * np.asarray(apod)[idx[rows]] * gain
         ).astype(complex),

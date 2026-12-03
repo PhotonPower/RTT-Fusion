@@ -302,7 +302,16 @@ def builtin_registry() -> NodeTypeRegistry:
                     0.0,
                     unit="1/K",
                     description="thermoreflectance coefficient C_TR: R = R0 (1 + C_TR ΔT) with the "
-                    "temperature map at the input temperature (magnitude only; 0: off)",
+                    "temperature map at the input temperature (magnitude; 0: off)",
+                ),
+                ParamSpec(
+                    "thermoreflectance_phase",
+                    "number",
+                    0.0,
+                    unit="rad/K",
+                    description="change of the reflection phase with the temperature C_φ: r → "
+                    "r e^(i C_φ ΔT), the same phase at every wavelength (a positive C_φ delays the "
+                    "wave like a longer path; 0: off)",
                 ),
             ),
             (("out", ("in",)),),

@@ -593,9 +593,11 @@ Testspiegel und Kamera stehen beide bei (−90°, 0, 0), der Strahl läuft läng
 | TR4 | ohne Verbindung (C_TR ≠ 0), mit Verbindung und C_TR = 0; Karte mit NaN; 1 + C_TR ΔT < 0; Höhenkarte am Eingang `temperature` | Bild wie ohne Karte; `exec.param`; `graph.data_type_mismatch` | bitgleich |
 | TR5 | zwei Michelson als zwei Quellen (#176, beide mit Fläche `M2`), Temperatur am Testspiegel des einen bzw. des anderen | Kamera des anderen Systems unverändert, die des heißen ändert sich | bitgleich |
 | TR6 | `hpfem.thermoelastic`, `hpfem.bonded_part`: Ausgang `temperature_map` | Werte der Ansicht `temperature` auf dem Raster von `height`; eine Lösung für alle Ausgänge | exakt (ohne hp-FEM übersprungen; `test_hpfem_thermoelastic.py`) |
+| TR7 | Phase der Reflexion (Stufe 2): gleichmäßig ΔT = 30 K, C_φ = 0,02 rad/K am Testspiegel; vier Referenzstellungen λ/(8 n): Streifenterm B cos(Θ − m π/2), gemessene Phase −Θ | Phase um −C_φ ΔT = −0,6 rad verschoben, Kontrast 1, Bild jedes Arms allein unverändert; ganze Pfade, knotenweise, Feld (H); mit C_TR = −1e-2 zusammen: Phase −1 rad und Kontrast 2√0,5/1,5 | 5e-9 rad (gemessen 4,7e-10 ganze Pfade, 7,0e-10 knotenweise; Rundung der rund 200 mm Weg); Kontrast 3e-10 |
+| TR8 | wie TR7 bei 0,5 µm (Schritte λ/(8 n) bei dieser Wellenlänge) | wieder −C_φ ΔT – gleiche Phase bei jeder Wellenlänge, anders als eine Höhe (∝ 1/λ) | 5e-9 rad (gemessen 8,2e-10) |
+| TR9 | Gauß-Fleck ΔT₀ = 20 K (wie TR2), C_φ = 0,02 rad/K | Phasenkarte / (−C_φ) = ΔT(u, v); Schranke der linearen Interpolation des optischen Wegs 7,1e-3 ΔT₀ (TR2); knotenweise = ganze Pfade | 1e-2 ΔT₀ (gemessen 6,1e-3); knotenweise 8,6e-11 der Spitze (1e-9) |
 
-Grenzen (Stufe 1): keine temperaturabhängige Phase der Reflexion (Stufe 2), C_TR unabhängig von
-Einfallswinkel, NA, Polarisation und Wellenlänge, keine Thermoreflexion durchsichtiger Schichten
+Grenzen: C_TR und C_φ (Stufe 2) unabhängig von Einfallswinkel, NA, Polarisation und Wellenlänge, keine Thermoreflexion durchsichtiger Schichten
 (dn/dT, #175); bei modulierter Heizung wirkt die Amplitude der Karte statisch. Offen aus der
 Abnahme des Issues: die Kette mit dem Referenzfall Epoxid auf Aluminium (hp-FEM-Lauf, auf dem
 Server).

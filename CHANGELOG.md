@@ -4,6 +4,19 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-03
+
+### Neu
+
+- **Gefüllter Lunker in `hpfem.thermoelastic`** (#187): Ein Eintrag in `defects` nimmt die
+  Stoffwerte einer Füllung – `conductivity` (W/(m K); 0: leer wie bisher) und `heat_capacity`
+  (ρc, für modulierte Heizung). Die Zellen des Hohlraums bleiben dann im Netz, leiten Wärme mit
+  der Füllung und sind mechanisch ein sehr weicher Festkörper (1e-6 des kleinsten Schichtmoduls,
+  ν = 0, α = 0). Für eine Ablösung (enger Luftspalt) war die Wärmeisolation des leeren Lunkers
+  deutlich zu stark. R-V1: Luftspalt als ebener Wärmewiderstand auf 5e-5; R-V2–R-V4: Grenzfälle
+  leer, Schichtfüllung und Weichheit. Im Dilatometerfall (Epoxid auf Aluminium) nimmt Luft dem
+  Lunker 41 % der Zusatzerwärmung, aber nur 28 % der Zusatzhebung.
+
 ### Geändert
 
 - **Fresnel-Regel je Pixel** (offen aus #196): Ob die Pfade einer Kohärenzgruppe skalar
@@ -20,17 +33,6 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 - **Totalreflexion** (F6, offen aus #196): Ein Mach-Zehnder mit einem 90°-Umlenkprisma, dessen
   Hypotenuse totalreflektiert, gegen dasselbe Prisma mit idealem Spiegel: Streifenterm-Verhältnis
   (r_p − r_s)/2 nach Byrnes A auf 5e-12 (N-BK7 und n = 1,8, ganze Pfade und knotenweise).
-
-### Neu
-
-- **Gefüllter Lunker in `hpfem.thermoelastic`** (#187): Ein Eintrag in `defects` nimmt die
-  Stoffwerte einer Füllung – `conductivity` (W/(m K); 0: leer wie bisher) und `heat_capacity`
-  (ρc, für modulierte Heizung). Die Zellen des Hohlraums bleiben dann im Netz, leiten Wärme mit
-  der Füllung und sind mechanisch ein sehr weicher Festkörper (1e-6 des kleinsten Schichtmoduls,
-  ν = 0, α = 0). Für eine Ablösung (enger Luftspalt) war die Wärmeisolation des leeren Lunkers
-  deutlich zu stark. R-V1: Luftspalt als ebener Wärmewiderstand auf 5e-5; R-V2–R-V4: Grenzfälle
-  leer, Schichtfüllung und Weichheit. Im Dilatometerfall (Epoxid auf Aluminium) nimmt Luft dem
-  Lunker 41 % der Zusatzerwärmung, aber nur 28 % der Zusatzhebung.
 
 ## [0.12.0] - 2026-12-02
 

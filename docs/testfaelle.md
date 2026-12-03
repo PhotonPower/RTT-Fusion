@@ -766,6 +766,20 @@ hoch, Oberseite 20 µm tief, Gebiet 5 mm.
 | – | Dilatometerfall, Luft gegen leer (Plausibilität, kein Sollwert) | Luft nimmt der Zusatzerwärmung mehr als der Zusatzhebung: 0 < Anteil Wärme < Anteil Hebung < 1 | Zusatzerwärmung 3,25 → 1,91 K (59 %), Zusatzhebung 12,0 → 8,7 nm (72 %) |
 | – | Block: Füllung als `defects`-Schlüssel `conductivity`, `heat_capacity` | im Bericht; κ < 0 und Modulation ohne ρc der Füllung abgewiesen | exakt |
 
+## E1–E3: Faserende als ausgedehnte Quelle (#205, aus #176)
+
+Faserende (Kernradius a, NA) in der Objektebene, 20 mm vor dem Ursprung, Vakuum; Strahlen mit
+eigenem Startort (gleichverteilt im Kern) und Richtungskosinus gleichverteilt in der Scheibe NA
+(Sobol verwürfelt, konzentrische Abbildung nach Shirley–Chiu); Bild = Bestrahlungsstärke aus
+Treffern (`raytatouille.analysis.irradiance_map`). Leistung je Feldpunkt und Wellenlänge π.
+
+| Nr. | Fall | Sollwert | Ergebnis |
+|---|---|---|---|
+| E1 | Abbildung 1:1 mit idealer Linse (f = 10 mm), a = 52,5 µm, NA 0,1, 2¹⁷ Strahlen, 64 × 64 Pixel über 0,2 mm | Top-Hat vom Radius a: Leistung π (alles kommt an), innen 1/a², außerhalb a + 2 Pixel nichts; Leistung innerhalb a − 2 Pixel = Flächenanteil | Leistung 1e-16; Mittel innen 1,8e-4 (Toleranz 1e-2), Streuung je Pixel 1,5 % bei 139 Strahlen je Pixel; Flächenanteil 1,8e-4 (1e-2) |
+| E2 | Freiraum, z = 10 mm, a = 5 µm, NA 0,1, 96 × 96 Pixel über 2,4 mm | E(r) = P cos⁴θ/(π NA² z²), tan θ = r/z (aus dP = P dl dm/(π NA²), r = z s/√(1 − s²)); Rand bei z NA/√(1 − NA²) + a; Unschärfe durch den Kern ~(a/(z NA))² = 2,5e-5 | Mittel innen (r < 0,8 Rand) 2,3e-5 (5e-3), Ringe bei 0,2 und 0,7 des Rands 1,9e-4 und 2,4e-4 (1e-2); Streuung je Pixel 7 % bei 26 Strahlen je Pixel |
+| E3 | E1 als Eingang `heating` von `hpfem.thermoelastic` (A = 0,65) | absorbierte Leistung A · P des Bildes | 2e-2 (hp-FEM ≥ 0.7) |
+| – | knotenweise, H, Objekt im Unendlichen, NA 0 oder ≥ 1, weniger als 100 Strahlen; ohne Kernradius | abgelehnt (`exec.param`); Bild unverändert | exakt; bitgleich |
+
 ## Kette Heizung → Verformung → Interferogramm (#173, #165)
 
 | Nr. | Fall | Sollwert | Ergebnis |

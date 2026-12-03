@@ -25,6 +25,18 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
   ausgeleuchteten Kamera – vorher formte die gemeinsame Taille beide. Test: das Heizbild mit der
   eigenen Taille gleich dem mit der gemeinsamen, die Kamera daneben unverändert (ganze Pfade und
   knotenweise, bitgleich bis 1e-12).
+- **Faserende als ausgedehnte Quelle** (#205, aus #176): `rtt.source` mit `fibre_core_radius`
+  a > 0 macht jeden Feldpunkt seines Systems zur Mitte einer Faserstirn in der Objektebene
+  (endliches Objekt, Faserachse +z): Strahlen mit eigenem Startort, gleichverteilt im Kern, und
+  Richtungskosinus gleichverteilt in der Scheibe NA/n (`fibre_na`; gleichmäßig gefüllte
+  Multimodefaser, Leuchtdichte konstant), `fibre_rays` je Feldpunkt und Wellenlänge, verwürfelte
+  Sobol-Folge mit festem Startwert. Der Detektor gibt dann die inkohärente Bestrahlungsstärke aus
+  den Treffern (`raytatouille.analysis.irradiance_map`, Raytatouille #379) auf seinem Raster;
+  Leistung wie bei Punktquellen π w_Feld w_λ. Nur ganze Pfade, kein Feld (H); ein Hinweis, wenn
+  weniger als 100 Strahlen je beleuchtetem Pixel ankommen. Feldpunkte als Faser taugten nicht:
+  das scharfe Bild eines Feldpunkts ist im kohärenten Strahlbild leer. Tests E1–E3: Kern 1:1
+  abgebildet = Top-Hat 1/a² (1,8e-4), Freiraum P cos⁴θ/(π NA² z²) (2,3e-5), als Heizbild von
+  `hpfem.thermoelastic` die absorbierte Leistung A · P.
 
 ## [0.12.1] - 2026-12-03
 

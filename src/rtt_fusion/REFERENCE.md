@@ -1139,6 +1139,9 @@ source: Field points, wavelengths, polarisation of a system (coherence groups); 
 - param `fields` text = "" – field indices; empty: all
 - param `wavelengths` text = "" – wavelength indices; empty: all
 - param `gaussian_waist` number = 0.0 range 0… – Gaussian illumination exp(−ρ²/w²) of this source, w relative to the pupil radius (a laser; #176); 0: the run's setting (default uniform)
+- param `fibre_core_radius` number = 0.0 [mm] range 0… – end of a multimode fibre at every field point (#205): core radius; the image is then the irradiance from ray hits; 0: point sources
+- param `fibre_na` number = 0.22 range 0…1 – numerical aperture of the fibre (directions evenly filled)
+- param `fibre_rays` integer = 100000 range 100… – rays per field point and wavelength of a fibre source
 - param `rtt_system` data = {} – settings of the system
 - param `rtt_tree` data = {} – tree nodes no block owns
 - param `rtt_paths` data = [] – order and keys of the paths

@@ -181,6 +181,30 @@ def builtin_registry() -> NodeTypeRegistry:
                     description="Gaussian illumination exp(−ρ²/w²) of this source, w relative to "
                     "the pupil radius (a laser; #176); 0: the run's setting (default uniform)",
                 ),
+                ParamSpec(
+                    "fibre_core_radius",
+                    "number",
+                    0.0,
+                    unit="mm",
+                    minimum=0.0,
+                    description="end of a multimode fibre at every field point (#205): core radius;"
+                    " the image is then the irradiance from ray hits; 0: point sources",
+                ),
+                ParamSpec(
+                    "fibre_na",
+                    "number",
+                    0.22,
+                    minimum=0.0,
+                    maximum=1.0,
+                    description="numerical aperture of the fibre (directions evenly filled)",
+                ),
+                ParamSpec(
+                    "fibre_rays",
+                    "integer",
+                    100000,
+                    minimum=100,
+                    description="rays per field point and wavelength of a fibre source",
+                ),
                 # the imported system (ADR, Nachtrag 1): settings, tree nodes no block owns, paths
                 ParamSpec("rtt_system", "data", {}, description="settings of the system"),
                 ParamSpec("rtt_tree", "data", {}, description="tree nodes no block owns"),

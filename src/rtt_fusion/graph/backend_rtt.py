@@ -62,6 +62,7 @@ from __future__ import annotations
 
 import functools
 import json
+import math
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -70,7 +71,13 @@ from typing import Any
 
 import numpy as np
 
-from rtt_fusion.graph import layered_sample, ray_paths, surface_height, thermoreflectance
+from rtt_fusion.graph import (
+    extended_source,
+    layered_sample,
+    ray_paths,
+    surface_height,
+    thermoreflectance,
+)
 from rtt_fusion.graph.execute import Context, Evaluator, ExecutionError
 from rtt_fusion.graph.field import (
     FieldBundle,
@@ -80,7 +87,7 @@ from rtt_fusion.graph.field import (
     near_focus,
     rays_to_fields,
 )
-from rtt_fusion.graph.imaging import coherent_image
+from rtt_fusion.graph.imaging import Image, coherent_image
 from rtt_fusion.graph.light import (
     CoherenceKey,
     Plane,
@@ -156,6 +163,17 @@ def _waist(ctx: Context) -> float:
             if own > 0:
                 return own
     return float(ctx.shared.get("gaussian_waist", 0.0) or 0.0)
+
+
+def _fibre(ctx: Context) -> extended_source.Fibre | None:
+    """The fibre end of the present system's `rtt.source` (#205), or None (point sources)."""
+    for n in ctx.graph.nodes.values():
+        if n.type_id == "rtt.source" and "@" not in n.id and _mine(ctx, n):
+            try:
+                return extended_source.Fibre.of(n.params)
+            except extended_source.FibreError as e:
+                raise ExecutionError("exec.param", str(e), n.id) from e
+    return None
 
 
 def _paths(ctx: Context) -> dict[str, list[str]]:
@@ -932,9 +950,24 @@ def _edge_refined(
 
 @_of_its_system
 def detector(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) -> Any:
-    """The image of a Raytatouille detector: the light of its own source (#176)."""
+    """The image of a Raytatouille detector: the light of its own source (#176); of a fibre
+    source the irradiance from ray hits (#205)."""
     import raytatouille as rt
 
+    fibre = _fibre(ctx)
+    if fibre is not None:
+        if _nodewise(ctx):
+            raise ExecutionError(
+                "exec.param",
+                "a fibre source computes along whole paths only (not node-wise)",
+                node.id,
+            )
+        if _input_representation(ctx, node) in ("H", "S"):
+            raise ExecutionError(
+                "exec.param",
+                "a fibre source gives an irradiance from ray hits, no field (H) or spectrum (S)",
+                node.id,
+            )
     if _nodewise(ctx):
         return _detector_nodes(ctx, node, inputs)
     compiled = _compiled(ctx)
@@ -949,6 +982,8 @@ def detector(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) -> A
             ctx.log.append(f"{node.id}: path {path} left out (muted block on it)")
 
     weights = _group_weights(ctx, compiled)
+    if fibre is not None:
+        return _fibre_image(ctx, node, compiled, live, weights, fibre)
 
     def one(path: str, field: int, wl: int, fields_wanted: bool) -> Any:
         return _path_light(
@@ -1012,6 +1047,68 @@ def detector(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) -> A
     return _image(
         ctx, node, compiled, bundles, fields, fields_wanted, trace_part, as_spectra=planned == "S"
     )
+
+
+def _fibre_image(
+    ctx: Context,
+    node: Node,
+    compiled: Any,
+    live: list[str],
+    weights: Any,
+    fibre: extended_source.Fibre,
+) -> Image:
+    """The irradiance of a fibre source on the detector from ray hits (#205): per path, field
+    point and wavelength `fibre.rays` rays from the fibre end (`extended_source.fill`) traced
+    along the path and binned on the pixel grid (`raytatouille.analysis.irradiance_map`), each
+    group with the power π w_field w_λ – incoherent, no interference between groups or paths."""
+    import raytatouille as rt
+
+    if bool(_system_json(ctx).get("object", {}).get("at_infinity", True)):
+        raise ExecutionError(
+            "exec.param",
+            "a fibre source needs a finite object: the fibre end lies in the object plane",
+            node.id,
+        )
+    _, hu, hv = _detector_plane(node, compiled)
+    nx, ny = (int(v) for v in ctx.shared.get("pixels", [256, 256]))
+    values = np.zeros((ny, nx))
+    arrived, hits = 0.0, 0
+    for path in live:
+        for field in range(compiled.field_count):
+            for wl in range(len(compiled.wavelengths_um)):
+                weight = float(weights[field, wl])
+                if weight <= 0:
+                    continue
+                try:
+                    rays = rt.trace.make_rays(
+                        compiled,
+                        rt.trace.RandomPupil(fibre.rays, fibre.seed),
+                        path=path,
+                        fields=[field],
+                        wavelength=wl,
+                    )
+                    extended_source.fill(rays, fibre, _object_index(compiled, wl))
+                    rt.trace.trace(compiled, rays, path=path)
+                    binned = rt.analysis.irradiance_map(
+                        compiled, rays, nx=nx, ny=ny, extent=(-hu, hu, -hv, hv)
+                    )
+                except (rt.RaytatouilleError, ValueError) as e:
+                    raise ExecutionError(
+                        "exec.trace", f"fibre source on path {path!r}: {e}", node.id
+                    ) from e
+                scale = math.pi * weight / fibre.rays
+                values += np.asarray(binned.values, dtype=float) * scale
+                arrived += float(binned.weight_counted) * scale
+                hits += int(binned.rays_counted)
+    lit = int(np.count_nonzero(values))
+    per_pixel = hits / lit if lit else 0.0
+    note = (
+        f"fibre source: {per_pixel:.0f} rays per lit pixel – the image is noisy (about "
+        f"{1 / math.sqrt(per_pixel):.0%} per pixel); raise fibre_rays"
+        if lit and per_pixel < extended_source.FEW_RAYS_PER_PIXEL
+        else ("" if lit else "fibre source: no ray reached the detector")
+    )
+    return Image(values, (-hu, hu, -hv, hv), ray_power=arrived, note=note)
 
 
 def _input_polarisations(k0: Any) -> tuple[Any, Any]:
@@ -2339,6 +2436,10 @@ def _source_nodes(ctx: Context, node: Node, socket: str, inputs: dict[str, Any])
 
     if not _nodewise(ctx):
         return []
+    if _fibre(ctx) is not None:
+        raise ExecutionError(
+            "exec.param", "a fibre source computes along whole paths only (not node-wise)", node.id
+        )
     _place_foreign(ctx)
     compiled = _compiled(ctx)
     system_paths = [str(p.get("name")) for p in _system_json(ctx).get("paths", [])]

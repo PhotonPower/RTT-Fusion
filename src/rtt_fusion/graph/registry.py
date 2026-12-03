@@ -173,6 +173,14 @@ def builtin_registry() -> NodeTypeRegistry:
                 ParamSpec("system", "file", "", label="Raytatouille system"),
                 ParamSpec("fields", "text", "", description="field indices; empty: all"),
                 ParamSpec("wavelengths", "text", "", description="wavelength indices; empty: all"),
+                ParamSpec(
+                    "gaussian_waist",
+                    "number",
+                    0.0,
+                    minimum=0.0,
+                    description="Gaussian illumination exp(−ρ²/w²) of this source, w relative to "
+                    "the pupil radius (a laser; #176); 0: the run's setting (default uniform)",
+                ),
                 # the imported system (ADR, Nachtrag 1): settings, tree nodes no block owns, paths
                 ParamSpec("rtt_system", "data", {}, description="settings of the system"),
                 ParamSpec("rtt_tree", "data", {}, description="tree nodes no block owns"),

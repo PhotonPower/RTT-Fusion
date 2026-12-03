@@ -21,6 +21,9 @@ Expected values are independent of the merged model:
   peak irradiance 1/a²; its image as the input `heating` of `hpfem.thermoelastic` gives the
   absorbed power A·P and the height of the block's own Gaussian spot of that power and radius
   (`spot_power`/`spot_radius`, its test "Gaussian spot as an image = as parameters");
+- each source may carry its own Gaussian waist (`gaussian_waist` of its `rtt.source`): it shapes
+  that system's beam exactly as the run's shared waist would, and leaves the other system as it
+  is (a uniform camera beside a Gaussian heating laser);
 - a grating replacing the sample of the second system (a "mirror table", J = −I) gives the image
   of that system with its mirror alone (W22 in the second system).
 """
@@ -262,6 +265,23 @@ def test_heating_image_is_the_gaussian_beam() -> None:
     uu, vv = np.meshgrid(u, v)
     r2 = float((im.values * (uu**2 + vv**2)).sum() / im.values.sum())
     assert math.sqrt(2 * r2) == pytest.approx(R_MM, rel=2e-2)  # <r²> = R²/2 for a Gaussian
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_each_source_has_its_own_gaussian_beam(mode: str) -> None:
+    """The heating laser's own `gaussian_waist` shapes its beam only: its image equals the one
+    with the run's shared waist, the camera stays uniform (the shared waist would shape both)."""
+    own = heating_model()
+    own.nodes["heat_source"].params["gaussian_waist"] = WAIST
+    with_own = run(own, ["img", "heat_img"], mode)
+    with_shared = run(heating_model(), ["img", "heat_img"], mode, {"gaussian_waist": WAIST})
+    plain = run(heating_model(), ["img"], mode)["img"]
+    same(with_own["heat_img"], with_shared["heat_img"])
+    same(with_own["img"], plain)
+    assert np.abs(with_shared["img"].values - plain.values).max() > 0.1 * plain.values.max()
+    # the source's own waist beats the shared one
+    both = run(own, ["heat_img"], mode, {"gaussian_waist": 2.0})["heat_img"]
+    same(both, with_shared["heat_img"])
 
 
 def test_heating_image_drives_the_thermoelastic_block() -> None:

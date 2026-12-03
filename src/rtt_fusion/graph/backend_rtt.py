@@ -53,7 +53,8 @@ system; "paths" (and "auto" otherwise) keeps whole paths. Node-wise equals whole
 `shared` of the executor: "system" (raytatouille.System), optional "materials"
 (MaterialLibrary), "rings" (pupil rings, default 30), "pixels" ([nx, ny], default [256, 256]),
 "gaussian_waist" (Gaussian illumination exp(−ρ²/w²) with w relative to the pupil radius, e.g. a
-laser; default uniform – a hard-edged beam, whose Fresnel diffraction H shows and R does not).
+laser; default uniform – a hard-edged beam, whose Fresnel diffraction H shows and R does not; a
+source's own parameter `gaussian_waist` takes precedence for its system, #176).
 The detector block's `half_size` ([hu, hv] mm) overrides the detector aperture as image window.
 """
 
@@ -143,6 +144,18 @@ def _source_of(ctx: Context, node: Node) -> str | None:
 def _mine(ctx: Context, node: Node) -> bool:
     """Whether a block belongs to the system the present evaluation computes."""
     return _source_of(ctx, node) == _active(ctx)
+
+
+def _waist(ctx: Context) -> float:
+    """The Gaussian illumination of the present system (#176): exp(−ρ²/w²) with w relative to the
+    pupil radius – the `gaussian_waist` of its `rtt.source` block if > 0, else the run's
+    shared["gaussian_waist"] (default 0: uniform)."""
+    for n in ctx.graph.nodes.values():
+        if n.type_id == "rtt.source" and "@" not in n.id and _mine(ctx, n):
+            own = float(n.params.get("gaussian_waist", 0.0) or 0.0)
+            if own > 0:
+                return own
+    return float(ctx.shared.get("gaussian_waist", 0.0) or 0.0)
 
 
 def _paths(ctx: Context) -> dict[str, list[str]]:
@@ -929,7 +942,7 @@ def detector(ctx: Context, node: Node, socket: str, inputs: dict[str, Any]) -> A
     muted = {n.id for n in ctx.graph.nodes.values() if n.muted}
     rings = int(ctx.shared.get("rings", 30))
     layouts = list(rt.layout.surfaces(compiled))  # in the order of the surface indices
-    waist = float(ctx.shared.get("gaussian_waist", 0.0) or 0.0)
+    waist = _waist(ctx)
     live = [p for p in paths if not muted & set(ctx.graph.meta["paths"][p])]
     for path in paths:
         if path not in live:
@@ -1589,7 +1602,7 @@ def _split_path(
             block.id,
         )
     rings = int(ctx.shared.get("rings", 30))
-    waist = float(ctx.shared.get("gaussian_waist", 0.0) or 0.0)
+    waist = _waist(ctx)
     # --- part A: up to the block
     rays = _start_rays(ctx, compiled, path, rings, field, wl)
     pupil = np.stack([np.asarray(rays.pupil_x), np.asarray(rays.pupil_y)], -1).copy()
@@ -2331,7 +2344,7 @@ def _source_nodes(ctx: Context, node: Node, socket: str, inputs: dict[str, Any])
     system_paths = [str(p.get("name")) for p in _system_json(ctx).get("paths", [])]
     muted = {n.id for n in ctx.graph.nodes.values() if n.muted}
     rings = int(ctx.shared.get("rings", 30))
-    waist = float(ctx.shared.get("gaussian_waist", 0.0) or 0.0)
+    waist = _waist(ctx)
     weights = _group_weights(ctx, compiled)
     out: list[RayBundle] = []
     for name, blocks in _paths(ctx).items():

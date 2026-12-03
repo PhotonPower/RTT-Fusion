@@ -29,6 +29,17 @@ Reference cases (independent of the code under test):
   or with 1 + C_TR ΔT < 0 is refused.
 - TR5 a second source (#176): the temperature on the test mirror of one system changes only the
   camera of that system, although both systems hold a surface "M2".
+- TR7 the phase of the reflection (stage 2): C_φ turns r into r e^(iC_φ ΔT). With the reference
+  arm lengthened by m λ/(8 n) (m = 0…3) the interference term is B cos(Θ − m π/2), Θ the phase of
+  the test arm against the reference arm, so the measured φ = atan2(I₄ − I₂, I₁ − I₃) = −Θ: a
+  uniform ΔT shifts it by exactly −C_φ ΔT and leaves the contrast at 1 and each arm's image as
+  it was (a uniform phase).
+- TR8 the same phase at another wavelength (0.5 µm instead of 0.6328 µm, the steps λ/(8 n) at
+  that wavelength): −C_φ ΔT again – unlike a height, whose phase goes as 1/λ.
+- TR9 a Gaussian ΔT(x, y): the phase map returns −C_φ ΔT(u, v) (pixel (u, v) on mirror point
+  (u, v) as TR2). The ray image interpolates the optical path linearly over triangles of rays:
+  the TR2 bound ½ M R² with M = 4 C_φ ΔT₀/w², 7.1e-3 C_φ ΔT₀ – tolerance 1e-2 C_φ ΔT₀; node-wise
+  as along whole paths.
 """
 
 from __future__ import annotations
@@ -138,10 +149,14 @@ def image(
     mute: str | None = None,
     mode: str = "paths",
     fields: bool = False,
+    phase: float = 0.0,
+    wavelength_um: float | None = None,
 ) -> Image:
     """The camera image of the Michelson; `temperature`: parameters of the map on the test
-    mirror; `mute`: the mirror whose arm is left out."""
+    mirror; `mute`: the mirror whose arm is left out; `phase`: C_φ (rad/K)."""
     d = json.loads(SYSTEM.read_text(encoding="utf-8"))
+    if wavelength_um is not None:
+        d["wavelengths"] = [{"um": wavelength_um, "reference": True}]
     shared: dict[str, Any] = {"rings": 30, "pixels": [64, 48], "rtt_execution": mode}
     if fields:  # W18's beam: 1 mm, Gaussian – a field the propagation resolves quickly
         d["aperture"] = {"type": "epd", "value": 1.0}
@@ -154,6 +169,7 @@ def image(
     reg, ev = _setup()
     g.nodes["reference_mirror"].params["drive"] = reference
     g.nodes["test_mirror"].params["thermoreflectance"] = coefficient
+    g.nodes["test_mirror"].params["thermoreflectance_phase"] = phase
     if mute is not None:
         g.nodes[mute].muted = True
     if temperature is not None:
@@ -242,17 +258,20 @@ def test_tr2_node_wise_is_whole_path() -> None:
 # ------------------------------------------------------------------------------------ TR3
 
 
-def _air() -> float:
-    """The index of the Michelson's medium (Raytatouille's default air)."""
-    compiled = rt.compile(
-        rt.System.from_json(SYSTEM.read_text(encoding="utf-8")), rt.MaterialLibrary()
-    )
+def _air(wavelength_um: float | None = None) -> float:
+    """The index of the Michelson's medium (Raytatouille's default air) at its wavelength."""
+    d = json.loads(SYSTEM.read_text(encoding="utf-8"))
+    if wavelength_um is not None:
+        d["wavelengths"] = [{"um": wavelength_um, "reference": True}]
+    compiled = rt.compile(rt.System.from_json(json.dumps(d)), rt.MaterialLibrary())
     return float(np.real(compiled.media[0].index[0]))
 
 
 def _steps(**kw: Any) -> list[Any]:
     """Four images with the reference arm lengthened by λ/(8 n) each (phase steps of π/2)."""
-    step = LAMBDA_MM / (8 * _air())
+    wavelength_um = kw.get("wavelength_um")
+    lam = LAMBDA_MM if wavelength_um is None else wavelength_um * 1e-3
+    step = lam / (8 * _air(wavelength_um))
     return [image(reference=step * i, **kw).values for i in range(4)]
 
 
@@ -352,3 +371,90 @@ def test_tr5_only_the_system_of_the_hot_mirror_changes(hot: str) -> None:
     assert not np.allclose(warm[changed].values, cold[changed].values)
     # the two-arm image of the hot system: the cold arms with the test arm's power times g
     assert warm[changed].power != pytest.approx(cold[changed].power, rel=1e-3)
+
+
+# ------------------------------------------------------------------------------------ TR7–TR9
+
+#: the four-step phase against the closed form: the optical paths (some 200 mm) carry rounding of
+#: order 1e-14 mm, 1e-10 rad (measured up to 8e-10 rad)
+PHASE_TOLERANCE = 5e-9
+
+
+def _lit() -> Any:
+    i_ref = image(mute="test_mirror").values
+    lit = i_ref > 1e-2 * i_ref.max()
+    assert lit.sum() > 500
+    return lit
+
+
+@pytest.mark.parametrize("mode", ["paths", "nodes"])
+def test_tr7_the_phase_of_the_reflection_shifts_the_fringes(mode: str) -> None:
+    c_phi, dt = 0.02, 30.0  # 0.6 rad
+    hot = {"value": dt}
+    phase_cold, _ = _phase_contrast(_steps(mode=mode))
+    phase_hot, contrast_hot = _phase_contrast(_steps(temperature=hot, phase=c_phi, mode=mode))
+    lit = _lit()
+    dphi = np.angle(np.exp(1j * (phase_hot - phase_cold)))[lit]
+    assert np.abs(dphi + c_phi * dt).max() < PHASE_TOLERANCE
+    assert np.abs(contrast_hot[lit] - 1.0).max() < 1e-9
+    # each arm alone: a uniform phase leaves the image as it was
+    cold = image(mute="reference_mirror", mode=mode).values
+    shifted = image(hot, 0.0, phase=c_phi, mute="reference_mirror", mode=mode).values
+    assert np.abs(shifted - cold).max() < 1e-12 * cold.max()
+
+
+def test_tr7_with_reflectance_and_phase_together() -> None:
+    """C_TR and C_φ together: the contrast of TR3 and the phase of TR7."""
+    c, c_phi, dt = -1e-2, 0.02, 50.0  # g = 0.5, 1 rad
+    hot = {"value": dt}
+    phase_cold, _ = _phase_contrast(_steps())
+    phase_hot, contrast_hot = _phase_contrast(_steps(temperature=hot, coefficient=c, phase=c_phi))
+    lit = _lit()
+    dphi = np.angle(np.exp(1j * (phase_hot - phase_cold)))[lit]
+    assert np.abs(dphi + c_phi * dt).max() < PHASE_TOLERANCE
+    assert np.abs(contrast_hot[lit] - 2 * math.sqrt(0.5) / 1.5).max() < 1e-9
+
+
+def test_tr8_the_phase_is_the_same_at_another_wavelength() -> None:
+    c_phi, dt, lam = 0.02, 30.0, 0.5
+    hot = {"value": dt}
+    phase_cold, _ = _phase_contrast(_steps(wavelength_um=lam))
+    phase_hot, _ = _phase_contrast(_steps(temperature=hot, phase=c_phi, wavelength_um=lam))
+    i_ref = image(mute="test_mirror", wavelength_um=lam).values
+    lit = i_ref > 1e-2 * i_ref.max()
+    dphi = np.angle(np.exp(1j * (phase_hot - phase_cold)))[lit]
+    assert np.abs(dphi + c_phi * dt).max() < PHASE_TOLERANCE
+
+
+def test_tr9_a_gaussian_phase_profile_is_returned() -> None:
+    c_phi, peak = 0.02, 20.0  # 0.4 rad at the peak
+    spot = {"kind": "gauss", "value": peak, "x0": 0.8, "y0": -0.5, "width": 1.0}
+    phase_cold, _ = _phase_contrast(_steps())
+    phase_hot, _ = _phase_contrast(_steps(temperature=spot, phase=c_phi))
+    cold = image(mute="reference_mirror")
+    uu, vv = pixel_centres(cold)
+    inside = (np.hypot(uu, vv) < 2.2) & (cold.values > 0.5 * cold.values.max())
+    assert inside.sum() > 800
+    recovered = -np.angle(np.exp(1j * (phase_hot - phase_cold)))[inside] / c_phi
+    expected = gaussian(uu, vv, peak, 0.8, -0.5, 1.0)[inside]
+    assert np.abs(recovered - expected).max() < 1e-2 * peak
+    nodes = image(spot, 0.0, phase=c_phi, mode="nodes")
+    paths = image(spot, 0.0, phase=c_phi)
+    assert np.abs(paths.values - nodes.values).max() < 1e-9 * paths.values.max()
+
+
+def test_tr4_without_a_phase_coefficient_nothing_changes() -> None:
+    plain = image()
+    assert np.array_equal(image({"value": 40.0}, 0.0, phase=0.0).values, plain.values)
+    assert np.array_equal(image(None, 0.0, phase=0.02).values, plain.values)
+
+
+def test_tr7_the_phase_of_the_reflection_in_the_field_image() -> None:
+    pytest.importorskip("fieldtracing")
+    c_phi, dt = 0.02, 30.0
+    phase_cold, contrast_cold = _phase_contrast(_steps(fields=True))
+    phase_hot, _ = _phase_contrast(_steps(temperature={"value": dt}, phase=c_phi, fields=True))
+    lit = contrast_cold > 0.5
+    assert lit.sum() > 100
+    dphi = np.angle(np.exp(1j * (phase_hot - phase_cold)))[lit]
+    assert np.abs(dphi + c_phi * dt).max() < PHASE_TOLERANCE

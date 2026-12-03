@@ -1078,7 +1078,8 @@ domain: Mirror (one surface, reflecting).
 - param `drive` number = 0.0 [mm] – shift along the surface normal (set by a phase shifter's drive)
 - param `height_offset` point = [0.0, 0.0] [mm] – where the centre of a height map at the input height (and of a temperature map at the input temperature) lies on the surface (local x, y)
 - param `height_outside` choice = "zero" of zero|edge – the height beyond the map: 0 or the value at its edge
-- param `thermoreflectance` number = 0.0 [1/K] – thermoreflectance coefficient C_TR: R = R0 (1 + C_TR ΔT) with the temperature map at the input temperature (magnitude only; 0: off)
+- param `thermoreflectance` number = 0.0 [1/K] – thermoreflectance coefficient C_TR: R = R0 (1 + C_TR ΔT) with the temperature map at the input temperature (magnitude; 0: off)
+- param `thermoreflectance_phase` number = 0.0 [rad/K] – change of the reflection phase with the temperature C_φ: r → r e^(i C_φ ΔT), the same phase at every wavelength (a positive C_φ delays the wave like a longer path; 0: off)
 
 ### rtt.part.detector
 detector: Raytatouille detector (a new element).

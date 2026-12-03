@@ -15,6 +15,12 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
   skalare Gruppe, Abweichung vom polarisierten Bild nur die Interpolation des Strahlbilds
   (1,2e-5 der Spitze bei 16 Ringen, fallend mit dem Strahlabstand zum Quadrat).
 
+### Tests
+
+- **Totalreflexion** (F6, offen aus #196): Ein Mach-Zehnder mit einem 90°-Umlenkprisma, dessen
+  Hypotenuse totalreflektiert, gegen dasselbe Prisma mit idealem Spiegel: Streifenterm-Verhältnis
+  (r_p − r_s)/2 nach Byrnes A auf 5e-12 (N-BK7 und n = 1,8, ganze Pfade und knotenweise).
+
 ### Neu
 
 - **Gefüllter Lunker in `hpfem.thermoelastic`** (#187): Ein Eintrag in `defects` nimmt die

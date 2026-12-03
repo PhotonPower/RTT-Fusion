@@ -31,9 +31,17 @@ Reference cases (independent of the code under test):
   the ray image, which falls as the ray spacing squared (rings 8 → 16: by a factor ≥ 3); one lens
   moved by 5 mm along its arm gives two polarised groups.
 
-Total internal reflection is not tested: it needs a retro-reflecting prism (two reflections, a
-lateral offset of the returning beam) in the Michelson; its phase comes from the same complex
-Fresnel coefficients of Raytatouille's polarisation ray tracing as the metal's.
+- F6 total internal reflection: a Mach-Zehnder (vacuum, ideal beam splitters) whose first arm is
+  folded by 90° in a right-angle glass prism (normal entrance and exit, the hypotenuse at 45°
+  inside, beyond the critical angle) and whose second arm by an ideal mirror, phase-stepped. The
+  same prism with an ideal mirror on its hypotenuse has the same geometry and optical path; all
+  reflections lie in one plane, so s and p keep their meaning in both arms and the physical part
+  of a reflection is diag(r_s, −r_p) (Raytatouille ADR 0034, Lam (3.4)), of the ideal mirror
+  diag(−1, −1) (r_s = −1, r_p = 1, Lam p. 114). The unpolarised fringe term is ½ tr(M₂ᴴ M₁), so
+  the fringe term of the prism over that of the mirrored prism is (r_s − r_p)/(−2) = (r_p − r_s)/2:
+  its argument the phase shift, its modulus the loss of contrast. r_s, r_p in Byrnes Convention A
+  with the evanescent root n₂ cos θ₂ = i √(n₁² sin² θ₁ − n₂²) (Im > 0). N-BK7 (1.5168, critical
+  angle 41.2°) and n = 1.8 (33.7°).
 """
 
 from __future__ import annotations
@@ -284,3 +292,164 @@ def test_f5_equal_arms_with_lenses_stay_scalar(monkeypatch: pytest.MonkeyPatch) 
 
 def test_f5_unequal_arms_with_lenses_go_polarised() -> None:
     assert len(_lens_image(_lens_arms(5.0), 8).groups) == 2
+
+
+# ------------------------------------------------------------------------------------ F6
+
+
+def _tir_coefficients(n: float, theta: float) -> tuple[complex, complex]:
+    """r_s, r_p from glass n into vacuum at the angle theta beyond the critical angle (Byrnes
+    Convention A, e^(−iωt): the evanescent root with Im(n₂ cos θ₂) > 0)."""
+    c1 = math.cos(theta)
+    q = 1j * math.sqrt((n * math.sin(theta)) ** 2 - 1.0)  # n₂ cos θ₂, n₂ = 1
+    return (n * c1 - q) / (n * c1 + q), (c1 - n * q) / (c1 + n * q)
+
+
+def _mach_zehnder(index: float, mirrored: bool, step_mm: float) -> dict[str, Any]:
+    """The Mach-Zehnder of F6: arm 1 folded in a right-angle prism of `index` (its hypotenuse an
+    ideal mirror if `mirrored`), arm 2 by an ideal mirror moved by `step_mm` (its path shorter by
+    that much)."""
+
+    def splitter(name: str, sid: str, z: float, y: float) -> dict[str, Any]:
+        return {
+            "type": "thin_element",
+            "name": name,
+            "pose": {"position": [0.0, y, z], "rotation_deg": [45.0, 0.0, 0.0]},
+            "surfaces": [
+                {
+                    "id": sid,
+                    "aperture": {"type": "circular", "radius": 8.0},
+                    "interaction": {"type": "ideal_beam_splitter"},
+                }
+            ],
+        }
+
+    hypotenuse: dict[str, Any] = {
+        "id": "P2",
+        "pose": {"position": [0.0, 0.0, 2.0], "rotation_deg": [45.0, 0.0, 0.0]},
+    }
+    if mirrored:
+        hypotenuse["interaction"] = {"type": "ideal_mirror"}
+    events = {
+        "prism arm": [
+            ("BS1", "transmit"),
+            ("P1", "refract"),
+            ("P2", "reflect"),
+            ("P3", "refract"),
+            ("BS2", "transmit"),
+            ("DET", "transmit"),
+        ],
+        "mirror arm": [
+            ("BS1", "reflect"),
+            ("M", "reflect"),
+            ("BS2", "reflect"),
+            ("DET", "transmit"),
+        ],
+    }
+    return {
+        "schema_version": "0.9.0",
+        "name": "F6: Mach-Zehnder with a total internal reflection",
+        "units": {"length": "mm", "wavelength": "um"},
+        "environment": {"medium": "VACUUM"},
+        "wavelengths": [{"um": LAMBDA_MM * 1e3, "reference": True}],
+        "aperture": {"type": "epd", "value": 1.0},
+        "fields": {"points": [{}]},
+        "root": {
+            "type": "assembly",
+            "name": "mach-zehnder",
+            "children": [
+                splitter("splitter", "BS1", 10.0, 0.0),
+                {
+                    "type": "plate",
+                    "name": "prism",
+                    "pose": {"position": [0.0, 0.0, 18.0]},
+                    "material": f"CONST:{index}",
+                    "surfaces": [
+                        {"id": "P1"},
+                        hypotenuse,
+                        {
+                            "id": "P3",
+                            "pose": {
+                                "position": [0.0, 2.0, 2.0],
+                                "rotation_deg": [-90.0, 0.0, 0.0],
+                            },
+                        },
+                    ],
+                },
+                {
+                    "type": "mirror",
+                    "name": "fold",
+                    "pose": {
+                        "position": [0.0, 20.0, 10.0 + step_mm],
+                        "rotation_deg": [45.0, 0.0, 0.0],
+                    },
+                    "surfaces": [
+                        {
+                            "id": "M",
+                            "aperture": {"type": "circular", "radius": 8.0},
+                            "interaction": {"type": "ideal_mirror"},
+                        }
+                    ],
+                },
+                splitter("combiner", "BS2", 20.0, 20.0),
+                {
+                    "type": "detector",
+                    "name": "camera",
+                    "pose": {"position": [0.0, 40.0, 20.0], "rotation_deg": [-90.0, 0.0, 0.0]},
+                    "surfaces": [
+                        {
+                            "id": "DET",
+                            "aperture": {
+                                "type": "rectangular",
+                                "half_width_x": 1.0,
+                                "half_width_y": 1.0,
+                            },
+                        }
+                    ],
+                },
+            ],
+        },
+        "paths": [
+            {"name": name, "events": [{"surface": s, "kind": k} for s, k in ev]}
+            for name, ev in events.items()
+        ],
+    }
+
+
+def _mz_image(d: dict[str, Any], mode: str) -> Image:
+    shared = {
+        "system": rt.System.from_json(json.dumps(d)),
+        "rings": 4,
+        "pixels": [16, 16],
+        "rtt_execution": mode,
+    }
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        im: Image = Executor(
+            graph_from_raytatouille(d), builtin_registry(), dict(EVALUATORS), shared
+        ).evaluate("camera", "image")
+    return im
+
+
+def _mz_fringe(index: float, mirrored: bool, mode: str) -> tuple[complex, Image]:
+    """The fringe term at the image centre from four phase steps of λ/4 (arm 2 shorter by
+    k λ/4: I_k = C + 2 Re(F e^(iθ) e^(ikπ/2))), and the first image."""
+    images = [_mz_image(_mach_zehnder(index, mirrored, k * LAMBDA_MM / 4), mode) for k in range(4)]
+    c = [float(im.values[8, 8]) for im in images]
+    return complex(c[0] - c[2], c[3] - c[1]) / 4, images[0]
+
+
+@pytest.mark.parametrize("index", [1.5168, 1.8])
+@pytest.mark.parametrize("mode", ["paths", "nodes"])
+def test_f6_total_internal_reflection(index: float, mode: str) -> None:
+    rs, rp = _tir_coefficients(index, math.pi / 4)
+    assert abs(rs) == pytest.approx(1.0) and abs(rp) == pytest.approx(1.0)
+    tir, image_tir = _mz_fringe(index, False, mode)
+    mirrored, image_mirrored = _mz_fringe(index, True, mode)
+    expected = (rp - rs) / 2
+    ratio = tir / mirrored
+    assert abs(ratio - expected) < 1e-8
+    assert abs(ratio - expected.conjugate()) > 0.05  # the sign of the phase is seen
+    if mode == "paths":  # TIR breaks the rule, the ideal mirror keeps the scalar bundles
+        assert len(image_tir.groups) == 2
+        assert [k.polarisation for k in image_mirrored.groups] == [0]

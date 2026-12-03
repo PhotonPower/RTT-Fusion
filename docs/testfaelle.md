@@ -694,10 +694,11 @@ das Dielektrikum n = 1,5). Test: `test_fresnel_phase.py`.
 | F4 | idealer Michelson; dielektrische Probe; Metallprobe; Regel an vorgegebenen Matrizen | eine skalare Gruppe, wie knotenweise; eine; zwei; c M (c > 0) gleich, −M, iM, ungleiche s/p-Beträge, Phase 5e-6 rad ungleich, 2e-6 rad gleich | 1e-12; exakt |
 | F5 | Regel je Pixel an vorgegebenen Matrizen: Matrizen über die Strahlen veränderlich, in beiden Pfaden am selben Auftreffpunkt gleich | ohne Auftreffpunkte ungleich (gegen den ersten Strahl), mit gleich, unabhängig von der Reihenfolge; vertauschte Matrizen, −M ungleich | exakt |
 | F5 | Michelson mit derselben Glaslinse in jedem Arm (n 1,5168, R ±51,68 mm, 4 mm dick, 20 mm vor dem Teiler): \|1 − γ\| gegen den ersten Strahl 5e-4 | eine skalare Gruppe; Bild gegen das (erzwungen) polarisierte nur um die Interpolation des Strahlbilds verschieden, fallend mit dem Strahlabstand zum Quadrat; eine Linse 5 mm verschoben: zwei Gruppen | 8 Ringe 4,7e-5, 16 Ringe 1,2e-5 der Spitze (Toleranz 3e-5, Abfall ≥ 3); 32 Ringe 4,7e-7 |
+| F6 | Totalreflexion: Mach-Zehnder (Vakuum, ideale Teiler), Arm 1 um 90° in einem rechtwinkligen Glasprisma umgelenkt (Hypotenuse innen unter 45°), Arm 2 an einem idealen Spiegel (Phasenschritte λ/4); dasselbe Prisma mit idealem Spiegel auf der Hypotenuse als Bezug (gleiche Geometrie, gleicher Weg); ganze Pfade und knotenweise | Streifenterm Prisma / verspiegelt = (r_p − r_s)/2 (alle Reflexe in einer Ebene; Reflex diag(r_s, −r_p), idealer Spiegel diag(−1, −1); r_s, r_p nach Byrnes A mit n₂ cos θ₂ = i √(n₁² sin² θ₁ − 1)); N-BK7 1,5168: Betrag 0,3400, Phase −2,6115 rad; n 1,8: 0,5261, 3,0503 rad; das konjugierte Vorzeichen um ≥ 0,05 daneben | 1e-8 (gemessen 4,6e-12 bzw. 1,3e-12, beide Wege); Totalreflexion zwei polarisierte Gruppen, verspiegelt eine skalare |
 
-Totalreflexion nicht geprüft: sie braucht im Michelson ein rückstrahlendes Prisma (zwei
-Reflexionen, seitlich versetzter Rückweg); ihre Phase kommt aus denselben komplexen
-Fresnel-Koeffizienten der Polarisationsstrahlverfolgung wie die des Metalls. Die Regel vergleicht
+Totalreflexion (F6) im Mach-Zehnder statt im Michelson: ein rückstrahlendes Dachkantprisma klappt
+gegenüber einem Planspiegel eine Feldkomponente um, der unpolarisierte Streifenterm wäre dort fast
+null. Die Regel vergleicht
 zuerst jeden Strahl mit dem ersten; scheitert das, je Pixel (F5): jeden Strahl eines Pfads mit dem
 nächsten Strahl jedes anderen Pfads am Detektor. Zwei gleiche Arme mit brechenden Linsen (Linnik
 mit echten Objektiven) bleiben so skalar. Mit idealen Linsen (`ideal_lens`) ändern sich die

@@ -692,12 +692,16 @@ das Dielektrikum n = 1,5). Test: `test_fresnel_phase.py`.
 | F2 | Reflex an S2 unter der Schicht n = 1,5: Substrat 1,0 (r = +0,2) gegen 2,0 (r = −1/7) | Δψ = π (vorher 0), B-Verhältnis 1,4 | 1e-8 (gemessen 2,8e-14 rad, 1,1e-14) |
 | F3 | Schichtprobe L2 (0,1 mm n = 1,5 auf 1,2 + 7,0i), Pfad `layer` bzw. `top` und `layer` mit Referenzarm | ganze Pfade = knotenweise (ganzes Bild) | 1e-9 (gemessen 1,2e-10 und 1,1e-10) |
 | F4 | idealer Michelson; dielektrische Probe; Metallprobe; Regel an vorgegebenen Matrizen | eine skalare Gruppe, wie knotenweise; eine; zwei; c M (c > 0) gleich, −M, iM, ungleiche s/p-Beträge, Phase 5e-6 rad ungleich, 2e-6 rad gleich | 1e-12; exakt |
+| F5 | Regel je Pixel an vorgegebenen Matrizen: Matrizen über die Strahlen veränderlich, in beiden Pfaden am selben Auftreffpunkt gleich | ohne Auftreffpunkte ungleich (gegen den ersten Strahl), mit gleich, unabhängig von der Reihenfolge; vertauschte Matrizen, −M ungleich | exakt |
+| F5 | Michelson mit derselben Glaslinse in jedem Arm (n 1,5168, R ±51,68 mm, 4 mm dick, 20 mm vor dem Teiler): \|1 − γ\| gegen den ersten Strahl 5e-4 | eine skalare Gruppe; Bild gegen das (erzwungen) polarisierte nur um die Interpolation des Strahlbilds verschieden, fallend mit dem Strahlabstand zum Quadrat; eine Linse 5 mm verschoben: zwei Gruppen | 8 Ringe 4,7e-5, 16 Ringe 1,2e-5 der Spitze (Toleranz 3e-5, Abfall ≥ 3); 32 Ringe 4,7e-7 |
 
 Totalreflexion nicht geprüft: sie braucht im Michelson ein rückstrahlendes Prisma (zwei
 Reflexionen, seitlich versetzter Rückweg); ihre Phase kommt aus denselben komplexen
-Fresnel-Koeffizienten der Polarisationsstrahlverfolgung wie die des Metalls. Grenze der Regel: sie
-vergleicht jeden Strahl mit dem ersten, nicht Strahlen am selben Pixel – zwei gleiche Arme mit
-gekrümmten Wellen (Linnik, Objektive) laufen deshalb polarisiert, auch wo das skalare Bild genügte.
+Fresnel-Koeffizienten der Polarisationsstrahlverfolgung wie die des Metalls. Die Regel vergleicht
+zuerst jeden Strahl mit dem ersten; scheitert das, je Pixel (F5): jeden Strahl eines Pfads mit dem
+nächsten Strahl jedes anderen Pfads am Detektor. Zwei gleiche Arme mit brechenden Linsen (Linnik
+mit echten Objektiven) bleiben so skalar. Mit idealen Linsen (`ideal_lens`) ändern sich die
+Matrizen nicht, dort genügte schon der erste Vergleich.
 
 ## CU1–CU6: Härtungsmodell `material.curing` (#178, Stufe S2)
 

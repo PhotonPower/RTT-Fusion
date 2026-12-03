@@ -1164,8 +1164,9 @@ def _scalar_rays(
     return [bundle]
 
 
-#: largest |1 − γ| of a ray of a coherence group against its first ray (`_jones_maps_agree`) for
-#: which its paths still interfere as scalars: any two rays then err in their interference term by
+#: largest |1 − γ| of a ray of a coherence group against its first ray, or against the nearest ray
+#: of another path at the detector (`_jones_maps_agree`), for which its paths still interfere as
+#: scalars: any two rays then err in their interference term by
 #: at most 1e-5 (a phase of 1e-5 rad, λ/600000; or that much contrast – the beams of a mirror
 #: tilted by 1 mrad, 2 mrad apart, give 1e-6), below the accuracy of the ray image itself (its
 #: linear interpolation of the field vector, 1.7e-5 of the peak at W52)
@@ -1184,23 +1185,61 @@ def _jones_maps(rec: Any) -> Any:
     return np.asarray(np.einsum("nij,jp->nip", prt, np.stack([x, y], axis=1)))
 
 
-def _jones_maps_agree(maps: list[Any]) -> bool:
-    """True if the polarisation maps of all rays of the paths of one coherence group are real
-    positive multiples of one map (M = c·Q, c > 0), to `SCALAR_MAP_TOLERANCE`. The unpolarised
-    image is the incoherent sum of the two input polarisations, ½ Σ_p |Σ_paths a M e_p
-    e^{ik₀OPL}|²; the interference term of two rays in it is that of the scalar image (amplitudes
-    √weight) times γ = ⟨M₁, M₂⟩_F/(‖M₁‖_F ‖M₂‖_F), and γ = 1 only for M₂ = c·M₁, c > 0
-    (Cauchy–Schwarz). Tested: |1 − γ| of every ray against the first one (pairs: at most four
-    times that). A phase of a Fresnel coefficient (metal, total internal reflection, the sign of
-    an internal reflection), different s/p magnitudes or a turned polarisation break it."""
-    m = np.concatenate(maps) if maps else np.zeros((0, 3, 2), dtype=complex)
+def _landing(rec: Any) -> Any:
+    """(N, 3) positions at the detector of the rays of `_jones_maps` (the same rows)."""
+    rows = np.flatnonzero(_passed(rec))
+    return np.asarray(rec.position)[rows, rec.slots - 1].reshape(len(rows), 3)
+
+
+def _unit_maps(m: Any) -> tuple[Any, Any]:
+    """The lit rays (‖M‖_F > 0) of the maps `m` and their maps normalised to ‖M‖_F = 1."""
     norms = np.linalg.norm(m, axis=(1, 2))
     lit = norms > 0
+    return lit, m[lit] / norms[lit, None, None]
+
+
+def _jones_maps_agree(maps: list[Any], positions: list[Any] | None = None) -> bool:
+    """True if the paths of one coherence group interfere as scalars: the polarisation maps of
+    the rays that meet are real positive multiples of each other (M₂ = c·M₁, c > 0), to
+    `SCALAR_MAP_TOLERANCE`. The unpolarised image is the incoherent sum of the two input
+    polarisations, ½ Σ_p |Σ_paths a M e_p e^{ik₀OPL}|²; the interference term of two rays in it
+    is that of the scalar image (amplitudes √weight) times γ = ⟨M₁, M₂⟩_F/(‖M₁‖_F ‖M₂‖_F), and
+    γ = 1 only for M₂ = c·M₁, c > 0 (Cauchy–Schwarz). A phase of a Fresnel coefficient (metal,
+    total internal reflection, the sign of an internal reflection), different s/p magnitudes or a
+    turned polarisation break it.
+
+    Tested first: |1 − γ| of every ray against the first one (one map for the whole group; pairs:
+    at most four times that). Where the maps vary over the pupil (refracting lenses: s and p are
+    transmitted differently at oblique incidence) and `positions` (the rays' landing points at
+    the detector, `_landing`) are given, per pixel instead: every ray of a path against the
+    nearest ray of every other path at the detector – the rays that interfere there. Two equal
+    arms (a Linnik with real objectives) then stay scalar. The nearest ray stands for the
+    interpolated field of its path at that point: a map varying over the ray spacing makes the
+    test stricter, never looser, where the two paths land apart."""
+    m = np.concatenate(maps) if maps else np.zeros((0, 3, 2), dtype=complex)
+    lit, unit = _unit_maps(m)
     if not np.any(lit):
         return True
-    unit = m[lit] / norms[lit, None, None]
     gamma = np.einsum("nij,ij->n", unit, unit[0].conj())
-    return bool(np.max(np.abs(1.0 - gamma)) <= SCALAR_MAP_TOLERANCE)
+    if np.max(np.abs(1.0 - gamma)) <= SCALAR_MAP_TOLERANCE:
+        return True
+    if positions is None or len(maps) < 2:
+        return False
+    from scipy.spatial import cKDTree
+
+    units = []
+    for mk, pk in zip(maps, positions, strict=True):
+        lit_k, unit_k = _unit_maps(mk)
+        units.append((unit_k, np.asarray(pk)[lit_k]))
+    for i, (unit_i, at_i) in enumerate(units):
+        for unit_j, at_j in units[i + 1 :]:
+            if len(unit_i) == 0 or len(unit_j) == 0:
+                continue
+            nearest = cKDTree(at_i).query(at_j)[1]
+            gamma = np.einsum("nij,nij->n", unit_j, unit_i[nearest].conj())
+            if np.max(np.abs(1.0 - gamma)) > SCALAR_MAP_TOLERANCE:
+                return False
+    return True
 
 
 def _coherent_paths_light(
@@ -1220,10 +1259,10 @@ def _coherent_paths_light(
     image of an unpolarised source is the incoherent sum of two orthogonal input polarisations,
     so the paths go as two polarised bundles each (keys 0 and 1, `_polarised_rays`) – the phases
     of the Fresnel coefficients (a metal, a layer's substrate, total internal reflection) and
-    their s/p difference enter. Where every ray of the group has the same polarisation map up to
-    a positive factor (`_jones_maps_agree`: ideal mirrors and beam splitters, the same geometry in
-    each arm) the scalar bundles with amplitude √weight give the same image at half the cost and
-    are used."""
+    their s/p difference enter. Where the rays that meet have the same polarisation map up to a
+    positive factor (`_jones_maps_agree`: ideal mirrors and beam splitters; equal arms, also with
+    refracting lenses, compared per pixel) the scalar bundles with amplitude √weight give the
+    same image at half the cost and are used."""
     effects = _effects(ctx)
     traced = [
         (
@@ -1234,7 +1273,10 @@ def _coherent_paths_light(
     ]
     build = (
         _scalar_rays
-        if _jones_maps_agree([_jones_maps(rec) for _, rec, _, _ in traced])
+        if _jones_maps_agree(
+            [_jones_maps(rec) for _, rec, _, _ in traced],
+            [_landing(rec) for _, rec, _, _ in traced],
+        )
         else _polarised_rays
     )
     return [

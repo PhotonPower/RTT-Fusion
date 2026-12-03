@@ -4,6 +4,8 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-03
+
 ### Neu
 
 - **Phase der Thermoreflexion** (#177, Stufe 2): `rtt.mirror` hat den Parameter

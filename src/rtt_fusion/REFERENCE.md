@@ -1137,6 +1137,7 @@ source: Field points, wavelengths, polarisation of a system (coherence groups); 
 - param `system` file = "" – Raytatouille system
 - param `fields` text = "" – field indices; empty: all
 - param `wavelengths` text = "" – wavelength indices; empty: all
+- param `gaussian_waist` number = 0.0 range 0… – Gaussian illumination exp(−ρ²/w²) of this source, w relative to the pupil radius (a laser; #176); 0: the run's setting (default uniform)
 - param `rtt_system` data = {} – settings of the system
 - param `rtt_tree` data = {} – tree nodes no block owns
 - param `rtt_paths` data = [] – order and keys of the paths

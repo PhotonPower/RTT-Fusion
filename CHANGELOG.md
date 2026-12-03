@@ -4,6 +4,16 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ## [Unreleased]
 
+### Neu
+
+- **Gauß-Strahl je Quelle** (#176): `rtt.source` hat den Parameter `gaussian_waist` (Gauß-
+  Beleuchtung exp(−ρ²/w²), w relativ zum Pupillenradius). Er gilt nur für das System dieser
+  Quelle und geht dem gemeinsamen `shared["gaussian_waist"]` vor; 0 lässt die gemeinsame
+  Einstellung gelten (Vorgabe gleichmäßig). So steht ein Gauß-Heizlaser neben einer gleichmäßig
+  ausgeleuchteten Kamera – vorher formte die gemeinsame Taille beide. Test: das Heizbild mit der
+  eigenen Taille gleich dem mit der gemeinsamen, die Kamera daneben unverändert (ganze Pfade und
+  knotenweise, bitgleich bis 1e-12).
+
 ## [0.12.1] - 2026-12-03
 
 ### Neu
